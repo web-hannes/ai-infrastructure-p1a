@@ -27,10 +27,10 @@ DASH = ROOT / "prediction_outputs" / "dashboard"
 STATIC = Path(__file__).resolve().parent / "static"     # served at app/static/ (server.enableStaticServing)
 MAX_IMAGE_PX = 2000                                       # exiD images are ~6000 px wide
 MAIN = "GRU+inflow"
-LABEL = {"reference": "actual", MAIN: "prediction GRU", "CA+inflow": "prediction CA", "naive": "naive: last h s repeated",
-         "LSTM+inflow": "prediction LSTM"}
+LABEL = {"reference": "actual", MAIN: "prediction GRU", "LSTM+inflow": "prediction LSTM", "CA+inflow": "prediction CA",
+         "CV+inflow": "prediction CV", "naive": "naive: last h s repeated"}
 COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#ff7f0e", "naive: last h s repeated": "#1f77b4",
-          "prediction LSTM": "#9467bd", "GRU": "#2ca02c", "CA": "#ff7f0e", "CV": "#7f7f7f", "LSTM": "#9467bd"}
+          "prediction LSTM": "#9467bd", "prediction CV": "#7f7f7f", "GRU": "#2ca02c", "CA": "#ff7f0e", "CV": "#7f7f7f", "LSTM": "#9467bd"}
 ACTUAL_PATH = "#ff4fd8"
 VALUES = {"density [veh/km]": "density_veh_km", "flow [veh/h]": "flow_veh_h", "speed [km/h]": "speed_kmh"}
 MAE = {"density [veh/km]": "density [veh/km] MAE", "flow [veh/h]": "flow [veh/h] MAE", "speed [km/h]": "speed [km/h] MAE"}
@@ -155,7 +155,7 @@ st.sidebar.title("Traffic flow prediction")
 key = st.sidebar.selectbox("Recording", list(infos), format_func=lambda k: f"{infos[k]['dataset']} · recording {infos[k]['recording']}")
 info = infos[key]
 tracks, samples, paths, level2, level1, errors = load(key)
-available = [m for m in ["GRU", "LSTM", "CA"] if m in paths]
+available = [m for m in ["GRU", "LSTM", "CA", "CV"] if m in paths]
 models = st.sidebar.multiselect("Predicted paths on the map", available, default=["GRU"])
 st.sidebar.caption(f"{info['vehicles']} vehicles, {info['duration_s'] / 60:.1f} min, {len(info['arms'])} zones.")
 if info["dataset"] in ("exiD", "uniD", "CVUTD"):
@@ -203,7 +203,8 @@ with tab_err:
     c2.plotly_chart(px.line(level1, x="horizon_s", y="FDE_m", color="model", markers=True, log_y=True, color_discrete_map=COLORS,
                             labels={"horizon_s": "horizon h [s]", "FDE_m": "distance after h seconds [m]", "model": ""},
                             title="Level 1: position error of single vehicles (FDE)"), width="stretch")
-    c2.caption("Distance between predicted and actual position after h seconds, averaged over all vehicles still visible.")
+    c2.caption("Distance between predicted and actual position after h seconds, averaged over all vehicles still visible. "
+               "The naive guess predicts no paths, so it has no Level 1 value.")
 
 with tab_sens:
     st.markdown("**How much worse do the results get if the input is not perfect?** A real camera system delivers slightly wrong "
