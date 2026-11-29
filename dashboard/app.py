@@ -1,0 +1,273 @@
+"""Dashboard for the prediction notebook: observed and predicted paths and future traffic variables.
+
+Reads what Section 10 of `inD_prediction_notebook.ipynb` writes to `prediction_outputs/dashboard/`.
+Start from the repository root (runs locally only, the levelX data may not be shared):
+
+    streamlit run dashboard/app.py
+
+The aerial images are copied to dashboard/static/ (gitignored) and referenced by URL, so the
+browser caches them and playback does not resend them with every frame.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+from PIL import Image
+from plotly.colors import sample_colorscale
+
+ROOT = Path(__file__).resolve().parents[1]
+DASH = ROOT / "prediction_outputs" / "dashboard"
+STATIC = Path(__file__).resolve().parent / "static"     # served at app/static/ (server.enableStaticServing)
+MAX_IMAGE_PX = 2000                                       # exiD images are ~6000 px wide
+MAIN = "GRU+inflow"
+LABEL = {"reference": "actual", MAIN: "prediction GRU", "CA+inflow": "prediction CA", "naive": "naive: last h s repeated",
+         "LSTM+inflow": "prediction LSTM"}
+COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#ff7f0e", "naive: last h s repeated": "#1f77b4",
+          "prediction LSTM": "#9467bd", "GRU": "#2ca02c", "CA": "#ff7f0e", "CV": "#7f7f7f", "LSTM": "#9467bd"}
+ACTUAL_PATH = "#ff4fd8"
+VALUES = {"density [veh/km]": "density_veh_km", "flow [veh/h]": "flow_veh_h", "speed [km/h]": "speed_kmh"}
+MAE = {"density [veh/km]": "density [veh/km] MAE", "flow [veh/h]": "flow [veh/h] MAE", "speed [km/h]": "speed [km/h] MAE"}
+PLAY_PAUSE_S = {"slow": 0.6, "normal": 0.25, "fast": 0.1}
+
+INTRO = """
+**How it works.** At every moment **t0** the system predicts where each vehicle will be during the next **h seconds**
+(h = **horizon**). From the predicted paths it computes for every approach (**zone**, coloured area in front of a yellow
+counting line) how full it will be (**density**), how many vehicles pass (**flow**) and how fast they drive (**speed**),
+and compares this with what **actually** happened. Vehicles that appear only after t0 are added as an estimate (**inflow**).
+"""
+GLOSSARY = """
+| Term | Meaning |
+|---|---|
+| **t0** | moment of the prediction; before it is observed, after it is predicted |
+| **horizon h** | how far the prediction looks ahead (1–15 s) |
+| **GRU** | learned neural network (main model) |
+| **CA** | physics formula: speed and acceleration stay constant |
+| **naive** | no prediction: the next h seconds are like the last h seconds; a prediction should beat this |
+| **FDE** | distance between predicted and actual position after h seconds, in metres |
+| **MAE** | mean absolute error of density, flow or speed |
+"""
+
+st.set_page_config(page_title="Traffic flow prediction", layout="wide")
+
+
+@st.cache_data
+def scenes() -> dict[str, dict]:
+    order = ["inD", "highD", "exiD", "uniD", "CVUTD"]
+    infos = {p.parent.name: json.loads(p.read_text()) for p in DASH.glob("*/info.json")}
+    return dict(sorted(infos.items(), key=lambda kv: (order.index(kv[1]["dataset"]), kv[0])))
+
+
+@st.cache_data
+def load(key: str):
+    d = DASH / key
+    z = np.load(d / "paths.npz")
+    level2 = pd.read_csv(d / "level2.csv.gz").assign(label=lambda x: x.variant.map(LABEL))
+    errors = pd.read_csv(d / "level2_errors.csv")
+    errors = errors[errors.variant.isin(LABEL)].assign(label=lambda x: x.variant.map(LABEL))
+    return (pd.read_csv(d / "tracks.csv.gz"), pd.read_csv(d / "samples.csv"), {k: z[k] for k in z.files}, level2,
+            pd.read_csv(d / "level1.csv"), errors)
+
+
+@st.cache_resource
+def background_url(key: str, source: str) -> str | None:
+    src = (ROOT / source).resolve()
+    if not src.exists():
+        return None
+    dst = STATIC / f"{key}.png"
+    if not dst.exists():
+        STATIC.mkdir(exist_ok=True)
+        img = Image.open(src)
+        if img.width > MAX_IMAGE_PX:
+            img = img.resize((MAX_IMAGE_PX, round(img.height * MAX_IMAGE_PX / img.width)))
+        img.save(dst)
+    return f"app/static/{key}.png"
+
+
+def lines(segments):
+    xs, ys = [], []
+    for s in segments:
+        s = s[~np.isnan(s).any(axis=1)]
+        xs += list(s[:, 0]) + [None]
+        ys += list(s[:, 1]) + [None]
+    return xs, ys
+
+
+def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max):
+    fig = go.Figure()
+    left, right, bottom, top = info["extent"]
+    url = background_url(key, info["background"])
+    if url:
+        fig.add_layout_image(source=url, xref="x", yref="y", x=left, y=bottom if info["y_down"] else top, sizex=right - left,
+                             sizey=abs(top - bottom), sizing="stretch", layer="below", yanchor="bottom" if info["y_down"] else "top")
+    for a, arm in enumerate(info["arms"]):
+        z = np.array(arm["zone"] + [arm["zone"][0]])
+        if a in zones.index and not np.isnan(zones.loc[a, "pred"]):
+            pred, true = zones.loc[a, "pred"], zones.loc[a, "true"]
+            rgb = sample_colorscale("RdYlGn_r", [float(np.clip(pred / density_max, 0, 1))])[0]
+            fill, text = rgb.replace("rgb", "rgba").replace(")", ", 0.45)"), f"zone {arm['name']}: predicted {pred:.0f}, actual {true:.0f} veh/km"
+        else:
+            fill, text = "rgba(0,200,255,0.12)", f"zone {arm['name']}"
+        fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor=fill, mode="lines", hoveron="fills", hoverinfo="text",
+                                 text=text, line=dict(color="rgba(0,200,255,0.8)", width=0.8), showlegend=False))
+        ln = np.array(arm["line"])
+        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[arm["name"], ""], textposition="top center",
+                                 textfont=dict(color="yellow"), line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
+    now = tracks[np.isclose(tracks.t_s, t0)]
+    past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]
+    xs, ys = lines([g[["xCenter", "yCenter"]].to_numpy() for _, g in past.groupby("trackId")])
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="white", width=1.2), name="observed (last 2 s)", hoverinfo="skip"))
+    idx = np.flatnonzero(samples.t0_s.to_numpy() == t0)
+    n = int(h * info["rate_hz"])
+    p0 = paths["hist"][idx, -1:]
+    xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths["fut"][idx, :n])])
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=ACTUAL_PATH, width=1.5, dash="dot"), name="actual path"))
+    for name in models:
+        xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths[name][idx, :n])])
+        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=COLORS[name], width=1.8), name=f"predicted {name}"))
+    has = now.trackId.isin(samples.trackId.iloc[idx])
+    for mask, label, color in [(has, "vehicle with prediction", "white"), (~has, "visible too briefly", "#ff4b4b")]:
+        fig.add_trace(go.Scatter(x=now.xCenter[mask], y=now.yCenter[mask], mode="markers", name=label,
+                                 marker=dict(size=6, color=color, line=dict(color="black", width=0.8))))
+    xr = [tracks.xCenter.min() - 8, tracks.xCenter.max() + 8]
+    yr = [tracks.yCenter.min() - 8, tracks.yCenter.max() + 8]
+    fig.update_xaxes(range=xr, showgrid=False, constrain="domain", title="x [m]")
+    fig.update_yaxes(range=yr[::-1] if info["y_down"] else yr, showgrid=False, scaleanchor="x", constrain="domain", title="y [m]")
+    aspect = (yr[1] - yr[0]) / (xr[1] - xr[0])
+    fig.update_layout(height=int(np.clip(1100 * aspect, 320, 760)), margin=dict(l=10, r=10, t=30, b=10), uirevision=key,
+                      legend=dict(orientation="h", y=1.02), plot_bgcolor="#3a3a3a", title=f"t0 = {t0} s, prediction for the next {h} s")
+    return fig
+
+
+# ---- sidebar ---------------------------------------------------------------------------------
+
+infos = scenes()
+if not infos:
+    st.error("No data found. Run Section 10 of inD_prediction_notebook.ipynb first.")
+    st.stop()
+st.sidebar.title("Traffic flow prediction")
+key = st.sidebar.selectbox("Recording", list(infos), format_func=lambda k: f"{infos[k]['dataset']} · recording {infos[k]['recording']}")
+info = infos[key]
+tracks, samples, paths, level2, level1, errors = load(key)
+available = [m for m in ["GRU", "LSTM", "CA"] if m in paths]
+models = st.sidebar.multiselect("Predicted paths on the map", available, default=["GRU"])
+st.sidebar.caption(f"{info['vehicles']} vehicles, {info['duration_s'] / 60:.1f} min, {len(info['arms'])} zones.")
+if info["dataset"] in ("exiD", "uniD", "CVUTD"):
+    st.sidebar.info("Transfer: model trained on another dataset, applied without retraining.")
+if info["dataset"] == "CVUTD":
+    st.sidebar.warning("CVUTD: the tracks come from a detector and tracker and are not error-free. "
+                       "Background: first video frame warped onto metres (the boxes are burned into the video).")
+
+st.markdown(INTRO)
+with st.expander("Glossary"):
+    st.markdown(GLOSSARY)
+
+t0_values = np.sort(samples.t0_s.unique())
+t0_values = t0_values[t0_values >= 15]                   # traffic variables are evaluated from t0 = 15 s on
+if st.session_state.get("key") != key:
+    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), playing=False)
+tab_map, tab_ts, tab_err, tab_sens = st.tabs(["Map", "Time series", "Accuracy", "Worse input data"])
+
+with tab_ts:
+    st.caption("One traffic variable of one zone over the recording. Each point is the value for the window t0 … t0 + h: "
+               "**grey** = actual, **green** = predicted at t0, **blue** = naive guess. Closer to the grey line is better.")
+    c1, c2, c3, c4 = st.columns([2, 2, 2, 1])
+    arm = c1.selectbox("Zone", range(len(info["arms"])), format_func=lambda a: info["arms"][a]["name"])
+    hz = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="ts_h")
+    value = c3.selectbox("Traffic variable", list(VALUES))
+    smooth = c4.checkbox("Smooth (30 s)", True, help="Moving average; shows the level but hides that the naive guess comes h seconds late.")
+    shown = st.multiselect("Lines", [LABEL[v] for v in LABEL if v in set(level2.variant)],
+                           default=["actual", "prediction GRU", "naive: last h s repeated"])
+    g = level2[(level2.arm == arm) & (level2.horizon_s == hz) & level2.label.isin(shown)].sort_values("t0_s")
+    if smooth:
+        g = g.assign(**{VALUES[value]: g.groupby("label")[VALUES[value]].transform(lambda s: s.rolling(30, min_periods=1, center=True).mean())})
+    fig = px.line(g, x="t0_s", y=VALUES[value], color="label", color_discrete_map=COLORS, labels={"t0_s": "t0 [s]", VALUES[value]: value, "label": ""})
+    fig.update_traces(line_width=3, selector={"name": "actual"})
+    fig.add_vline(x=st.session_state["t0"], line_dash="dot", line_color="grey")
+    st.plotly_chart(fig, width="stretch")
+
+with tab_err:
+    st.caption("Average error over the whole test set of this dataset, per horizon. **Lower is better.**")
+    value_e = st.radio("Traffic variable", list(MAE), horizontal=True)
+    c1, c2 = st.columns(2)
+    c1.plotly_chart(px.line(errors, x="horizon_s", y=MAE[value_e], color="label", markers=True, color_discrete_map=COLORS,
+                            labels={"horizon_s": "horizon h [s]", MAE[value_e]: f"mean error, {value_e}", "label": ""},
+                            title=f"Level 2: error of the predicted {value_e.split(' [')[0]}"), width="stretch")
+    c1.caption("If the green line is below the blue one, the prediction beats the naive guess.")
+    c2.plotly_chart(px.line(level1, x="horizon_s", y="FDE_m", color="model", markers=True, log_y=True, color_discrete_map=COLORS,
+                            labels={"horizon_s": "horizon h [s]", "FDE_m": "distance after h seconds [m]", "model": ""},
+                            title="Level 1: position error of single vehicles (FDE)"), width="stretch")
+    c2.caption("Distance between predicted and actual position after h seconds, averaged over all vehicles still visible.")
+
+with tab_sens:
+    st.markdown("**How much worse do the results get if the input is not perfect?** A real camera system delivers slightly wrong "
+                "positions. Here random noise of a fixed strength (standard deviation σ in metres) is added to the observed positions "
+                "of every test vehicle at the inD test intersection (Aseag); the unchanged models predict from these noisy inputs. "
+                "The levels are chosen on purpose, from perfect data (0) to strong noise (0.5 m). For comparison: the real CVUTD "
+                "tracks scatter by about 1 cm (median). Lower is better.")
+    noise_file = DASH.parent / "sensitivity_noise.csv"
+    if not noise_file.exists():
+        st.info("Run Section 8 of inD_prediction_notebook.ipynb first.")
+    else:
+        noise = pd.read_csv(noise_file)
+        hz_s = st.radio("Horizon h [s]", sorted(noise.horizon_s.unique()), horizontal=True, key="sens_h")
+        n = noise[noise.horizon_s == hz_s]
+        c1, c2 = st.columns(2)
+        c1.plotly_chart(px.line(n[n.model != "naive (clean data)"], x="sigma_m", y="FDE [m]", color="model", markers=True, log_y=True,
+                                color_discrete_map=COLORS, labels={"sigma_m": "position noise σ [m]", "FDE [m]": "distance after h seconds [m]", "model": ""},
+                                title="Level 1: position error of single vehicles"), width="stretch")
+        c1.caption("The trajectories suffer a lot: a few centimetres of noise already distort the speed estimated from the last 0.4 s.")
+        c2.plotly_chart(px.line(n, x="sigma_m", y="density MAE [veh/km]", color="model", markers=True,
+                                color_discrete_map={**COLORS, "naive (clean data)": "#1f77b4"},
+                                labels={"sigma_m": "position noise σ [m]", "density MAE [veh/km]": "mean error, density [veh/km]", "model": ""},
+                                title="Level 2: error of the predicted density (with inflow)"), width="stretch")
+        c2.caption("The traffic variables are more robust: even with noisy input the prediction stays below the naive guess on clean data (blue).")
+
+playing = st.session_state.get("playing", False)
+pause = PLAY_PAUSE_S[st.session_state.get("play_speed", "normal")]
+ref = level2.loc[level2.variant == "reference", "density_veh_km"]
+density_max = max(float(ref.quantile(0.95)), 1.0)
+
+with tab_map:
+    @st.fragment(run_every=pause if playing else None)
+    def map_view():
+        options = [int(v) for v in t0_values]
+        if st.session_state.get("playing"):
+            i = int(np.searchsorted(t0_values, st.session_state["t0"], side="right"))
+            if i < len(options):
+                st.session_state["t0"] = options[i]
+            else:
+                st.session_state["playing"] = False
+                st.rerun()
+        c1, c2 = st.columns([5, 2])
+        t0 = c1.select_slider("Time t0 [s]", options=options, key="t0")
+        h = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="map_h")
+        p1, p2 = st.columns([2, 5])
+        if p1.button("⏸ Stop" if playing else "▶ Play", width="stretch"):
+            st.session_state["playing"] = not playing
+            st.rerun()
+        speed = p2.select_slider("Speed", options=list(PLAY_PAUSE_S), value="normal", key="play_speed", label_visibility="collapsed")
+        if playing and PLAY_PAUSE_S[speed] != pause:
+            st.rerun()
+        w = level2[(level2.t0_s == t0) & (level2.horizon_s == h)]
+        zones = pd.DataFrame({"pred": w[w.variant == MAIN].set_index("arm").density_veh_km,
+                              "true": w[w.variant == "reference"].set_index("arm").density_veh_km})
+        st.plotly_chart(map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max), width="stretch", key="map")
+        st.caption(f"**Zone colour** = predicted density of the next {h} s (GRU + inflow): green = free, red = full (from {density_max:.0f} veh/km). "
+                   "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
+        table = []
+        for label, col in VALUES.items():
+            for variant, name in [(MAIN, "predicted"), ("reference", "actual")]:
+                v = w[w.variant == variant].set_index("arm")[col]
+                table.append(pd.Series({info["arms"][a]["name"]: ("–" if pd.isna(x) else f"{x:.0f}") for a, x in v.items()},
+                                       name=f"{label.split(' [')[0]} {name} [{label.split(' [')[1]}"))
+        st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")
+        st.dataframe(pd.DataFrame(table), width="stretch")
+
+    map_view()

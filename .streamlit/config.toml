@@ -1,0 +1,8 @@
+# Dashboard (dashboard/app.py): local only, the levelX data may not be shared.
+[server]
+address = "localhost"
+headless = true
+enableStaticServing = true   # dashboard/static/: aerial images as cached URLs, so playback does not resend them
+
+[browser]
+gatherUsageStats = false
