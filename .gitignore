@@ -4,3 +4,6 @@
 /tracks_prepared.csv
 /reference_metrics/
 /trackid_*
+/prediction_*
+/dashboard/static/*
+!/dashboard/static/.gitkeep
