@@ -99,7 +99,7 @@ def lines(segments):
     return xs, ys
 
 
-def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max):
+def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max, selected):
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
     url = background_url(key, info["background"])
@@ -114,11 +114,17 @@ def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_
             fill, text = rgb.replace("rgb", "rgba").replace(")", ", 0.45)"), f"zone {arm['name']}: predicted {pred:.0f}, actual {true:.0f} veh/km"
         else:
             fill, text = "rgba(0,200,255,0.12)", f"zone {arm['name']}"
+        edge = dict(color="white", width=3) if a == selected else dict(color="rgba(0,200,255,0.8)", width=0.8)
         fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor=fill, mode="lines", hoveron="fills", hoverinfo="text",
-                                 text=text, line=dict(color="rgba(0,200,255,0.8)", width=0.8), showlegend=False))
+                                 text=text, line=edge, showlegend=False))
         ln = np.array(arm["line"])
         fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[arm["name"], ""], textposition="top center",
                                  textfont=dict(color="yellow"), line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
+    # one clickable marker per zone (plotly reports clicks on points, not on filled areas)
+    centres = np.array([np.mean(arm["zone"], axis=0) for arm in info["arms"]])
+    fig.add_trace(go.Scatter(x=centres[:, 0], y=centres[:, 1], mode="markers", customdata=np.arange(len(centres)), name="zone (click)",
+                             marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
+                             hovertext=[f"zone {arm['name']}: click for its values" for arm in info["arms"]], hoverinfo="text"))
     now = tracks[np.isclose(tracks.t_s, t0)]
     past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]
     xs, ys = lines([g[["xCenter", "yCenter"]].to_numpy() for _, g in past.groupby("trackId")])
@@ -171,14 +177,15 @@ with st.expander("Glossary"):
 t0_values = np.sort(samples.t0_s.unique())
 t0_values = t0_values[t0_values >= 15]                   # traffic variables are evaluated from t0 = 15 s on
 if st.session_state.get("key") != key:
-    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), playing=False)
+    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), playing=False, zone=0)
 tab_map, tab_ts, tab_err, tab_sens = st.tabs(["Map", "Time series", "Accuracy", "Worse input data"])
 
 with tab_ts:
     st.caption("One traffic variable of one zone over the recording. Each point is the value for the window t0 … t0 + h: "
                "**grey** = actual, **green** = predicted at t0, **blue** = naive guess. Closer to the grey line is better.")
     c1, c2, c3, c4 = st.columns([2, 2, 2, 1])
-    arm = c1.selectbox("Zone", range(len(info["arms"])), format_func=lambda a: info["arms"][a]["name"])
+    arm = c1.selectbox("Zone", range(len(info["arms"])), index=st.session_state.get("zone", 0),
+                       format_func=lambda a: info["arms"][a]["name"])
     hz = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="ts_h")
     value = c3.selectbox("Traffic variable", list(VALUES))
     smooth = c4.checkbox("Smooth (30 s)", True, help="Moving average; shows the level but hides that the naive guess comes h seconds late.")
@@ -235,6 +242,24 @@ pause = PLAY_PAUSE_S[st.session_state.get("play_speed", "normal")]
 ref = level2.loc[level2.variant == "reference", "density_veh_km"]
 density_max = max(float(ref.quantile(0.95)), 1.0)
 
+def zone_panel(col, name, w, h):
+    """Values of the clicked zone for the next h seconds: actual vs. every model and the naive guess."""
+    col.markdown(f"**Zone {name}**, next {h} s")
+    rows = w.set_index("label")
+    for label, c in VALUES.items():
+        true = rows[c].get("actual", np.nan)
+        pred = rows[c].get(LABEL[MAIN], np.nan)
+        if pd.isna(pred):
+            col.metric(f"{label} (GRU)", "–")
+        else:
+            col.metric(f"{label} (GRU)", f"{pred:.0f}", f"{pred - true:+.0f} vs. actual {true:.0f}" if pd.notna(true) else None,
+                       delta_color="off")
+    table = rows.loc[[l for l in LABEL.values() if l in rows.index], list(VALUES.values())]
+    table.columns = [c.split(" [")[0] for c in VALUES]
+    col.dataframe(table.round(0), width="stretch")
+    col.caption("Click a yellow dot on the map to choose another zone. The time series tab follows the choice.")
+
+
 with tab_map:
     @st.fragment(run_every=pause if playing else None)
     def map_view():
@@ -259,7 +284,15 @@ with tab_map:
         w = level2[(level2.t0_s == t0) & (level2.horizon_s == h)]
         zones = pd.DataFrame({"pred": w[w.variant == MAIN].set_index("arm").density_veh_km,
                               "true": w[w.variant == "reference"].set_index("arm").density_veh_km})
-        st.plotly_chart(map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max), width="stretch", key="map")
+        sel = st.session_state.get("zone", 0)
+        c_map, c_zone = st.columns([3, 1])
+        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max, sel),
+                                   width="stretch", key="map", on_select="rerun", selection_mode="points")
+        clicked = [p["customdata"] for p in event.selection.points if isinstance(p.get("customdata"), (int, float))]
+        if clicked and int(clicked[0]) != sel:
+            st.session_state["zone"] = int(clicked[0])
+            st.rerun()                                      # whole app, so the time series follows the clicked zone
+        zone_panel(c_zone, info["arms"][sel]["name"], w[w.arm == sel], h)
         st.caption(f"**Zone colour** = predicted density of the next {h} s (GRU + inflow): green = free, red = full (from {density_max:.0f} veh/km). "
                    "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
         table = []
