@@ -34,7 +34,7 @@ COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#f
 ACTUAL_PATH = "#ff4fd8"
 VALUES = {"density [veh/km]": "density_veh_km", "flow [veh/h]": "flow_veh_h", "speed [km/h]": "speed_kmh"}
 MAE = {"density [veh/km]": "density [veh/km] MAE", "flow [veh/h]": "flow [veh/h] MAE", "speed [km/h]": "speed [km/h] MAE"}
-PLAY_PAUSE_S = {"slow": 0.6, "normal": 0.25, "fast": 0.1}
+PLAY_PAUSE_S = {"slow": 2.0, "normal": 1.0, "fast": 0.5}     # seconds per frame; each frame redraws the map
 
 INTRO = """
 **How it works.** At every moment **t0** the system predicts where each vehicle will be during the next **h seconds**
@@ -75,19 +75,23 @@ def load(key: str):
             pd.read_csv(d / "level1.csv"), errors)
 
 
-@st.cache_resource
 def background_url(key: str, source: str) -> str | None:
     src = (ROOT / source).resolve()
-    if not src.exists():
-        return None
+    return _background_url(key, str(src), src.stat().st_mtime) if src.exists() else None
+
+
+@st.cache_resource
+def _background_url(key: str, source: str, mtime: float) -> str:
+    # mtime in the arguments and the URL: a rebuilt image is copied again and not taken from the browser cache
+    src = Path(source)
     dst = STATIC / f"{key}.png"
-    if not dst.exists():
+    if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:     # copy again when the notebook rebuilt the image
         STATIC.mkdir(exist_ok=True)
         img = Image.open(src)
         if img.width > MAX_IMAGE_PX:
             img = img.resize((MAX_IMAGE_PX, round(img.height * MAX_IMAGE_PX / img.width)))
         img.save(dst)
-    return f"app/static/{key}.png"
+    return f"app/static/{key}.png?v={int(mtime)}"
 
 
 def lines(segments):
