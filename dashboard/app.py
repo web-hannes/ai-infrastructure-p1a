@@ -48,7 +48,7 @@ GLOSSARY = """
 | **t0** | moment of the prediction; before it is observed, after it is predicted |
 | **horizon h** | how far the prediction looks ahead (1–15 s) |
 | **GRU** | learned neural network (main model) |
-| **CA** | physics formula: speed and acceleration stay constant |
+| **CA** | extrapolates the trajectory assuming constant acceleration |
 | **naive** | no prediction: the next h seconds are like the last h seconds; a prediction should beat this |
 | **FDE** | distance between predicted and actual position after h seconds, in metres |
 | **MAE** | mean absolute error of density, flow or speed |
@@ -103,6 +103,33 @@ def lines(segments):
     return xs, ys
 
 
+def zone_labels(arms: list[dict]) -> dict[int, str]:
+    """Distinct display label per numeric arm ID; disambiguates duplicate names (e.g. exiD NW)."""
+    counts: dict[str, int] = {}
+    for arm in arms:
+        counts[arm["name"]] = counts.get(arm["name"], 0) + 1
+    labels = {a: (f"{arm['name']} ({a})" if counts[arm["name"]] > 1 else arm["name"])
+              for a, arm in enumerate(arms)}
+    if len(set(labels.values())) < len(labels):
+        return {a: f"{arm['name']} ({a})" for a, arm in enumerate(arms)}
+    return labels
+
+
+def zone_summary_table(w: pd.DataFrame, arms: list[dict]) -> pd.DataFrame:
+    """Per-zone actual-vs-predicted table keyed by numeric arm ID before applying display labels."""
+    labels = zone_labels(arms)
+    arm_ids = list(range(len(arms)))
+    rows = []
+    for label, col in VALUES.items():
+        for variant, name in [(MAIN, "predicted"), ("reference", "actual")]:
+            v = w[w.variant == variant].set_index("arm")[col]
+            rows.append(pd.Series(
+                {a: ("–" if pd.isna(v.loc[a] if a in v.index else np.nan) else f"{v.loc[a]:.0f}") for a in arm_ids},
+                name=f"{label.split(' [')[0]} {name} [{label.split(' [')[1]}",
+            ))
+    return pd.DataFrame(rows, columns=arm_ids).rename(columns=labels)
+
+
 def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max, selected):
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
@@ -110,25 +137,26 @@ def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_
     if url:
         fig.add_layout_image(source=url, xref="x", yref="y", x=left, y=bottom if info["y_down"] else top, sizex=right - left,
                              sizey=abs(top - bottom), sizing="stretch", layer="below", yanchor="bottom" if info["y_down"] else "top")
+    labels = zone_labels(info["arms"])
     for a, arm in enumerate(info["arms"]):
         z = np.array(arm["zone"] + [arm["zone"][0]])
         if a in zones.index and not np.isnan(zones.loc[a, "pred"]):
             pred, true = zones.loc[a, "pred"], zones.loc[a, "true"]
             rgb = sample_colorscale("RdYlGn_r", [float(np.clip(pred / density_max, 0, 1))])[0]
-            fill, text = rgb.replace("rgb", "rgba").replace(")", ", 0.45)"), f"zone {arm['name']}: predicted {pred:.0f}, actual {true:.0f} veh/km"
+            fill, text = rgb.replace("rgb", "rgba").replace(")", ", 0.45)"), f"zone {labels[a]}: predicted {pred:.0f}, actual {true:.0f} veh/km"
         else:
-            fill, text = "rgba(0,200,255,0.12)", f"zone {arm['name']}"
+            fill, text = "rgba(0,200,255,0.12)", f"zone {labels[a]}"
         edge = dict(color="white", width=3) if a == selected else dict(color="rgba(0,200,255,0.8)", width=0.8)
         fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor=fill, mode="lines", hoveron="fills", hoverinfo="text",
                                  text=text, line=edge, showlegend=False))
         ln = np.array(arm["line"])
-        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[arm["name"], ""], textposition="top center",
+        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[labels[a], ""], textposition="top center",
                                  textfont=dict(color="yellow"), line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
     # one clickable marker per zone (plotly reports clicks on points, not on filled areas)
     centres = np.array([np.mean(arm["zone"], axis=0) for arm in info["arms"]])
     fig.add_trace(go.Scatter(x=centres[:, 0], y=centres[:, 1], mode="markers", customdata=np.arange(len(centres)), name="zone (click)",
                              marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
-                             hovertext=[f"zone {arm['name']}: click for its values" for arm in info["arms"]], hoverinfo="text"))
+                             hovertext=[f"zone {labels[a]}: click for its values" for a in range(len(info["arms"]))], hoverinfo="text"))
     now = tracks[np.isclose(tracks.t_s, t0)]
     past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]
     xs, ys = lines([g[["xCenter", "yCenter"]].to_numpy() for _, g in past.groupby("trackId")])
@@ -164,6 +192,7 @@ if not infos:
 st.sidebar.title("Traffic flow prediction")
 key = st.sidebar.selectbox("Recording", list(infos), format_func=lambda k: f"{infos[k]['dataset']} · recording {infos[k]['recording']}")
 info = infos[key]
+labels = zone_labels(info["arms"])
 tracks, samples, paths, level2, level1, errors = load(key)
 available = [m for m in ["GRU", "LSTM", "CA", "CV"] if m in paths]
 models = st.sidebar.multiselect("Predicted paths on the map", available, default=["GRU"])
@@ -189,7 +218,7 @@ with tab_ts:
                "**grey** = actual, **green** = predicted at t0, **blue** = naive guess. Closer to the grey line is better.")
     c1, c2, c3, c4 = st.columns([2, 2, 2, 1])
     arm = c1.selectbox("Zone", range(len(info["arms"])), index=st.session_state.get("zone", 0),
-                       format_func=lambda a: info["arms"][a]["name"])
+                       format_func=lambda a: labels[a])
     hz = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="ts_h")
     value = c3.selectbox("Traffic variable", list(VALUES))
     smooth = c4.checkbox("Smooth (30 s)", True, help="Moving average; shows the level but hides that the naive guess comes h seconds late.")
@@ -296,16 +325,10 @@ with tab_map:
         if clicked and int(clicked[0]) != sel:
             st.session_state["zone"] = int(clicked[0])
             st.rerun()                                      # whole app, so the time series follows the clicked zone
-        zone_panel(c_zone, info["arms"][sel]["name"], w[w.arm == sel], h)
+        zone_panel(c_zone, labels[sel], w[w.arm == sel], h)
         st.caption(f"**Zone colour** = predicted density of the next {h} s (GRU + inflow): green = free, red = full (from {density_max:.0f} veh/km). "
                    "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
-        table = []
-        for label, col in VALUES.items():
-            for variant, name in [(MAIN, "predicted"), ("reference", "actual")]:
-                v = w[w.variant == variant].set_index("arm")[col]
-                table.append(pd.Series({info["arms"][a]["name"]: ("–" if pd.isna(x) else f"{x:.0f}") for a, x in v.items()},
-                                       name=f"{label.split(' [')[0]} {name} [{label.split(' [')[1]}"))
         st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")
-        st.dataframe(pd.DataFrame(table), width="stretch")
+        st.dataframe(zone_summary_table(w, info["arms"]), width="stretch")
 
     map_view()
