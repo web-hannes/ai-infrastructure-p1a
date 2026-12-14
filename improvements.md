@@ -4,7 +4,6 @@
 
 **Prediction-Notebook**
 - **P-01** Neu ins Bild kommende Fahrzeuge mit Durchschnitt statt typischem Wert schätzen. *Warum: Der typische Wert ist meist 0 → Vorhersage liegt immer unter dem echten Wert.*
-- **P-02** Längere Vergangenheit als Eingabe testen (1–3 s statt 0,4 s). *Warum: Mit 0,4 s sieht das Netz nicht mehr als die CA-Formel und ist bis 5 s schlechter als sie (Stand vor CA-Fix 13.12., neu prüfen).*
 
 **Allgemein**
 - **G-01** Python-Cache-Datei aus dem Repo entfernen. *Warum: wurde versehentlich mitcommittet und ändert sich bei jedem Testlauf.*
@@ -30,7 +29,6 @@ IDs: `P` = Prediction-Notebook (`inD_prediction_notebook.ipynb`), `D` = Dashboar
 ### Prediction-Notebook
 - [ ] **P-01** `inD_prediction_notebook` 6 (`level2_recording`, Inflow) — Inflow nicht als Median der letzten 10 min schätzen, sondern als Mittelwert bzw. Ankunftsrate × h. *Median ist bei kurzen Fenstern meist 0 → GRU sagt 0 vorher, obwohl Verkehr kommt (inD 00 Dichte: 19 % / 29 % der Fenster bei 3 / 5 s, dort im Mittel 18 / 15 Fz/km); bei 10–15 s ist er > 0 und wird immer addiert → 23 % / 12 % der Fenster vorhergesagt > 0 bei tatsächlich leerer Zone. Hauptgrund, warum GRU im Time-Series-Tab immer unter „actual“ liegt: Zerlegung inD 00 Dichte (Mittel, veh/km, h = 3/5/10 s): sichtbare Fahrzeuge echt 7,7/6,0/4,0 vs. GRU 7,6/5,9/4,1 (fast perfekt); neue Fahrzeuge echt 5,5/7,2/9,3 vs. Schätzung 0,8/0,8/5,6. Zonen liegen am Bildrand → neue Fahrzeuge machen 40–70 % der Dichte aus. Skript: Session-Scratchpad `gru_low.py`.*
 
-- [ ] **P-02** `inD_prediction_notebook` 1 (`HIST_STEPS = 3`) — Längere Vergangenheit als Eingabe testen (z. B. 1–3 s). Fahrzeuge mit kürzerer Historie weiter mit CA/CV vorhersagen (oder Eingabe mit Maske auffüllen), damit sie in Level 2 nicht fehlen. *GRU/LSTM sehen nur 0,4 s, gleich viel wie CA, und verlieren bis 5 s gegen CA (inD 00 FDE 1/3/5 s: GRU 0,44/2,80/10,9 m, CA 0,21/2,49/8,6 m; Zahlen vom Lauf 11.12., vor dem CA-Fix vom 13.12. → nach neuem Lauf prüfen); Bremsen/Anfahren über längere Zeit nicht erkennbar. Unser altes Notebook (3 s Historie, anderer Split, daher nur grob vergleichbar): GRU bei 5 s klar besser als CV und CA.*
 
 ### Dashboard
 - [ ] **D-01** `dashboard/app.py` + Export (Abschnitt 10) — Umschalter „nur Fahrzeuge, die bei t0 sichtbar sind“ (ohne Inflow-Schätzung) neben „+ inflow“. *Sonst sieht man im Dashboard nur Modell + feste Regel gemischt; der gelernte Teil ist nicht getrennt bewertbar.*
