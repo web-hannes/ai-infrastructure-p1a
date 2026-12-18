@@ -291,8 +291,8 @@ st.sidebar.caption(f"{info['vehicles']} vehicles, {info['duration_s'] / 60:.1f} 
 if info["dataset"] in ("exiD", "uniD", "CVUTD"):
     st.sidebar.info("Transfer: model trained on another dataset, applied without retraining.")
 if info["dataset"] == "CVUTD":
-    st.sidebar.warning("CVUTD: the tracks come from a detector and tracker and are not error-free. "
-                       "Background: first video frame warped onto metres (the boxes are burned into the video).")
+    st.sidebar.warning("CVUTD: the tracks come from a detector and tracker and are not error-free. Background warped onto metres: "
+                       + info.get("background_note", "first video frame, the boxes are burned into the video") + ".")
 
 st.markdown(INTRO)
 with st.expander("Glossary"):
