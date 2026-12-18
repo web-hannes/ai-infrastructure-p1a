@@ -31,6 +31,7 @@ LABEL = {"reference": "actual", MAIN: "prediction GRU", "LSTM+inflow": "predicti
 COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#ff7f0e", "naive: last h s repeated": "#1f77b4",
           "prediction LSTM": "#9467bd", "prediction CV": "#7f7f7f", "GRU": "#2ca02c", "CA": "#ff7f0e", "CV": "#7f7f7f", "LSTM": "#9467bd"}
 ACTUAL_PATH = "#ff4fd8"
+CLASSES = {"car": ("car", "#29b6f6"), "truck_bus": ("truck / bus", "#ffa000")}   # box colour per vehicle class
 VALUES = {"density [veh/km]": "density_veh_km", "flow [veh/h]": "flow_veh_h", "speed [km/h]": "speed_kmh"}
 MAE = {"density [veh/km]": "density [veh/km] MAE", "flow [veh/h]": "flow [veh/h] MAE", "speed [km/h]": "speed [km/h] MAE"}
 ANIMATION_S = 120                                         # the map plays t0 … t0 + 120 s in the browser
@@ -69,11 +70,15 @@ def scenes() -> dict[str, dict]:
 @st.cache_data
 def load(key: str):
     d = DASH / key
+    tracks = pd.read_csv(d / "tracks.csv.gz")
+    if not {"class", "length", "width", "heading"} <= set(tracks.columns):
+        st.error(f"{key} was exported by an older notebook version. Run Section 10 of inD_prediction_notebook.ipynb again.")
+        st.stop()
     z = np.load(d / "paths.npz")
     level2 = pd.read_csv(d / "level2.csv.gz").assign(label=lambda x: x.variant.map(LABEL))
     errors = pd.read_csv(d / "level2_errors.csv")
     errors = errors[errors.variant.isin(LABEL)].assign(label=lambda x: x.variant.map(LABEL))
-    return (pd.read_csv(d / "tracks.csv.gz"), pd.read_csv(d / "samples.csv"), {k: z[k] for k in z.files}, level2,
+    return (tracks, pd.read_csv(d / "samples.csv"), {k: z[k] for k in z.files}, level2,
             pd.read_csv(d / "level1.csv"), errors)
 
 
@@ -103,6 +108,16 @@ def lines(segments):
         xs += list(s[:, 0]) + [None]
         ys += list(s[:, 1]) + [None]
     return xs, ys
+
+
+def boxes(v: pd.DataFrame):
+    """Outlines of the vehicle boxes (rectangle from length, width and heading) as one line with gaps; vehicles without size are left out."""
+    v = v[(v.length > 0) & (v.width > 0)]
+    heading = np.deg2rad(v.heading.to_numpy())
+    along = np.c_[np.cos(heading), np.sin(heading)] * v.length.to_numpy()[:, None] / 2
+    across = np.c_[-np.sin(heading), np.cos(heading)] * v.width.to_numpy()[:, None] / 2
+    c = v[["xCenter", "yCenter"]].to_numpy()
+    return lines(np.stack([c + along + across, c + along - across, c - along - across, c - along + across, c + along + across], 1))
 
 
 def zone_labels(arms: list[dict]) -> dict[int, str]:
@@ -148,6 +163,7 @@ def moment_traces(info, tracks, samples, paths, t0, h, models):
     traces = [go.Scatter(x=corners[:, 0], y=corners[:, 1], mode="markers+text", name="zone (click)",
                          customdata=[["zone", a, t0] for a in range(len(corners))], text=[labels[a] for a in range(len(corners))],
                          textposition=[label_position(arm, info["y_down"]) for arm in info["arms"]], textfont=dict(color="yellow", size=14),
+                         cliponaxis=False,                                  # labels at the image border stay visible
                          marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
                          hovertext=[f"zone {labels[a]}: click for its values" for a in range(len(corners))], hoverinfo="text")]
     now = tracks[np.isclose(tracks.t_s, t0)]
@@ -162,11 +178,15 @@ def moment_traces(info, tracks, samples, paths, t0, h, models):
     for name in models:
         xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths[name][idx, :n])])
         traces.append(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=COLORS[name], width=1.8), name=f"predicted {name}"))
+    for cls, (label, color) in CLASSES.items():
+        xs, ys = boxes(now[now["class"] == cls])
+        traces.append(go.Scatter(x=xs, y=ys, mode="lines", fill="toself", fillcolor=color, opacity=0.55, line=dict(color=color, width=1),
+                                 name=label, hoverinfo="skip"))
     has = now.trackId.isin(samples.trackId.iloc[idx])
     for mask, label, color in [(has, "vehicle with prediction", "white"), (~has, "visible too briefly", "#ff4b4b")]:
         v = now[mask]
         traces.append(go.Scatter(x=v.xCenter.round(2), y=v.yCenter.round(2), mode="markers", name=label,
-                                 marker=dict(size=6, color=color, line=dict(color="black", width=0.8))))
+                                 marker=dict(size=5, color=color, line=dict(color="black", width=0.8))))
     return traces
 
 
@@ -342,7 +362,8 @@ with tab_map:
         zone_panel(c_zone, labels[sel], w[w.arm == sel], h)
         st.caption(f"**▶** under the map plays the next {ANIMATION_S // 60} min from t0 in the browser; the panel on the right and "
                    "the table below belong to t0. Clicking a dot sets t0 to the moment shown. "
-                   "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
+                   "Boxes: **blue** = car, **orange** = truck / bus; dot in the box: **white** = with prediction, **red** = visible too "
+                   "briefly for a prediction. **White** line = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
         st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")
         st.dataframe(zone_summary_table(w, info["arms"]), width="stretch")
 

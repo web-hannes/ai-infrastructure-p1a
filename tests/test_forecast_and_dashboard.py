@@ -149,8 +149,8 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         src,
         str(DASHBOARD_PATH),
         ns,
-        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "VALUES", "MAE", "PLAY_MS"},
-        keep_funcs={"lines", "zone_labels", "zone_summary_table", "label_position", "moment_traces", "map_figure"},
+        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "CLASSES", "VALUES", "MAE", "PLAY_MS"},
+        keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "label_position", "moment_traces", "map_figure"},
     )
     return src, ns
 
@@ -310,6 +310,10 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "t_s": [14.8, 15.0],
             "xCenter": [340.0, 342.0],
             "yCenter": [-110.0, -112.0],
+            "heading": [0.0, 0.0],
+            "length": [4.5, 4.5],
+            "width": [1.9, 1.9],
+            "class": ["car", "car"],
         })
         samples = pd.DataFrame({"trackId": [1], "t0_s": [15]})
         paths = {
@@ -318,7 +322,7 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "GRU": np.zeros((1, 75, 2), dtype=np.float32),
         }
         fig = map_figure("exiD_20", info, tracks, samples, paths, [15], 5, ["GRU"], 0)
-        fill_texts = [t["text"] for t in fig.traces if t.get("fill") == "toself"]
+        fill_texts = [t["text"] for t in fig.traces if t.get("hoveron") == "fills"]
         marker_trace = next(t for t in fig.traces if t.get("name") == "zone (click)")
         line_texts = marker_trace["text"]
 
@@ -343,6 +347,19 @@ class TestDashboardDuplicateZones(unittest.TestCase):
         self.assertIn("format_func=lambda a: labels[a]", self.dash_src)
         self.assertIn("zone_panel(c_zone, labels[sel],", self.dash_src)
         self.assertIn("zone_summary_table(w, info[\"arms\"])", self.dash_src)
+
+
+class TestDashboardBoxes(unittest.TestCase):
+    def test_box_corners_follow_heading_and_skip_vehicles_without_size(self) -> None:
+        _, ns = load_dashboard_namespace()
+        v = pd.DataFrame({"xCenter": [10.0, 0.0, 5.0], "yCenter": [20.0, 0.0, 5.0], "heading": [90.0, 0.0, 0.0],
+                          "length": [4.0, 0.0, np.nan], "width": [2.0, 1.0, 2.0]})
+        xs, ys = ns["boxes"](v)
+        # one closed rectangle (5 points + gap); heading 90° = pointing along +y, so 4 m along y and 2 m along x
+        self.assertEqual(len(xs), 6)
+        self.assertIsNone(xs[-1])
+        np.testing.assert_allclose(xs[:5], [9.0, 11.0, 11.0, 9.0, 9.0], atol=1e-9)
+        np.testing.assert_allclose(ys[:5], [22.0, 22.0, 18.0, 18.0, 22.0], atol=1e-9)
 
 
 class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
