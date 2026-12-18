@@ -47,8 +47,10 @@ GLOSSARY = """
 |---|---|
 | **t0** | moment of the prediction; before it is observed, after it is predicted |
 | **horizon h** | how far the prediction looks ahead (1–15 s) |
-| **GRU** | learned neural network (main model) |
-| **CA** | extrapolates the trajectory assuming constant acceleration |
+| **CV** | constant velocity; a formula, no AI: speed from the last two positions (0.2 s), keeps driving straight on |
+| **CA** | constant acceleration; a formula, no AI: like CV, plus the last acceleration (from three positions, 0.4 s); overshoots at long horizons |
+| **GRU** | main model, a learned neural network: reads the last 0.4 s of one vehicle (position, speed, car or truck/bus) and predicts the next 15 s step by step. It sees neither the map nor other vehicles nor traffic lights. Trained on inD intersections; motorways (highD, exiD) have their own model trained on highD |
+| **LSTM** | same as GRU with another type of network (with an extra memory cell); for comparison |
 | **naive** | no prediction: the next h seconds are like the last h seconds; a prediction should beat this |
 | **FDE** | distance between predicted and actual position after h seconds, in metres |
 | **MAE** | mean absolute error of density, flow or speed |
