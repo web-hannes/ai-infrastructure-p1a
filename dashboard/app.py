@@ -19,6 +19,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from matplotlib.path import Path as PolyPath
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,7 +72,7 @@ def scenes() -> dict[str, dict]:
 def load(key: str):
     d = DASH / key
     tracks = pd.read_csv(d / "tracks.csv.gz")
-    if not {"class", "length", "width", "heading"} <= set(tracks.columns):
+    if not {"class", "length", "width", "heading", "speed_kmh", "acc_mps2"} <= set(tracks.columns):
         st.error(f"{key} was exported by an older notebook version. Run Section 10 of inD_prediction_notebook.ipynb again.")
         st.stop()
     z = np.load(d / "paths.npz")
@@ -153,7 +154,16 @@ def label_position(arm: dict, y_down: bool) -> str:
     return f"{'top' if (dy > 0) != y_down else 'bottom'} {'right' if dx > 0 else 'left'}"
 
 
-def moment_traces(info, tracks, samples, paths, t0, h, models):
+def zone_of(arms: list[dict], x: float, y: float, heading_deg: float) -> int | None:
+    """Zone a vehicle is counted in (as in the notebook: inside the polygon and driving inbound), None outside all zones."""
+    for a, arm in enumerate(arms):
+        inbound = np.dot(arm["dir_in"], [np.cos(np.deg2rad(heading_deg)), np.sin(np.deg2rad(heading_deg))]) > 0
+        if inbound and PolyPath(arm["zone"]).contains_point((x, y)):
+            return a
+    return None
+
+
+def moment_traces(info, tracks, samples, paths, t0, h, models, vehicle=None):
     """Everything on the map that changes with t0. Always the same list of traces, so animation frames can replace them."""
     labels = zone_labels(info["arms"])
     # one clickable marker per zone (plotly reports clicks on points, not on filled areas), at the corner of the zone where
@@ -185,12 +195,18 @@ def moment_traces(info, tracks, samples, paths, t0, h, models):
     has = now.trackId.isin(samples.trackId.iloc[idx])
     for mask, label, color in [(has, "vehicle with prediction", "white"), (~has, "visible too briefly", "#ff4b4b")]:
         v = now[mask]
+        hover = [f"{CLASSES.get(c, (c,))[0]} {tid}" + ("" if np.isnan(kmh) else f", {kmh:.0f} km/h") + ": click for details"
+                 for c, tid, kmh in zip(v["class"], v.trackId, v.speed_kmh)]
         traces.append(go.Scatter(x=v.xCenter.round(2), y=v.yCenter.round(2), mode="markers", name=label,
-                                 marker=dict(size=5, color=color, line=dict(color="black", width=0.8))))
+                                 customdata=[["vehicle", tid, t0] for tid in v.trackId], hovertext=hover, hoverinfo="text",
+                                 marker=dict(size=7, color=color, line=dict(color="black", width=0.8))))
+    v = now[now.trackId == vehicle]
+    traces.append(go.Scatter(x=v.xCenter.round(2), y=v.yCenter.round(2), mode="markers", name="selected vehicle", showlegend=False,
+                             hoverinfo="skip", marker=dict(size=24, symbol="circle-open", color="white", line=dict(width=2.5))))
     return traces
 
 
-def map_figure(key, info, tracks, samples, paths, t0s, h, models, selected):
+def map_figure(key, info, tracks, samples, paths, t0s, h, models, selected, vehicle=None):
     """Map at t0s[0]: aerial image and zones stay, the rest is animated over t0s in the browser (no reload per frame)."""
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
@@ -207,12 +223,12 @@ def map_figure(key, info, tracks, samples, paths, t0s, h, models, selected):
                                 hoverinfo="text", text=f"zone {labels[a]}: click the yellow dot for its values", line=edge, showlegend=False))
         ln = np.array(arm["line"])
         zones.append(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines", line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
-    for trace in zones + moment_traces(info, tracks, samples, paths, t0s[0], h, models):
+    for trace in zones + moment_traces(info, tracks, samples, paths, t0s[0], h, models, vehicle):
         fig.add_trace(trace)
     if len(t0s) > 1:
         # every frame holds all traces, also the unchanged zones: plotly loses the drawn element of traces left out of a frame,
         # and clicking a point (selection) then fails
-        fig.frames = [go.Frame(name=str(t), data=zones + moment_traces(info, tracks, samples, paths, t, h, models)) for t in t0s]
+        fig.frames = [go.Frame(name=str(t), data=zones + moment_traces(info, tracks, samples, paths, t, h, models, vehicle)) for t in t0s]
         # redraw=False: only the moving traces are updated, the aerial image is not loaded again (no flicker). No transition:
         # paths have a different number of points in every frame, plotly would morph them into lines across the scene.
         play = lambda ms: dict(frame=dict(duration=ms, redraw=False), transition=dict(duration=0), fromcurrent=True, mode="immediate")
@@ -260,7 +276,7 @@ with st.expander("Glossary"):
 t0_values = np.sort(samples.t0_s.unique())
 t0_values = t0_values[t0_values >= 15]                   # traffic variables are evaluated from t0 = 15 s on
 if st.session_state.get("key") != key:
-    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), zone=0, last_click=None)
+    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), zone=0, vehicle=None, last_click=None)
 if "clicked_t0" in st.session_state:                      # a click on the map reports the moment shown; set before the slider exists
     st.session_state["t0"] = st.session_state.pop("clicked_t0")
 tab_map, tab_ts, tab_err, tab_sens = st.tabs(["Map", "Time series", "Accuracy", "Worse input data"])
@@ -337,7 +353,35 @@ def zone_panel(col, name, w, h):
     table = rows.loc[[l for l in LABEL.values() if l in rows.index], list(VALUES.values())]
     table.columns = [c.split(" [")[0] for c in VALUES]
     col.dataframe(table.round(0), width="stretch")
-    col.caption("Click a yellow dot on the map to choose another zone. The time series tab follows the choice.")
+    col.caption("Click a yellow dot on the map to choose another zone (the time series tab follows the choice), or a vehicle.")
+
+
+def vehicle_card(col, tid, t0, h):
+    """The clicked vehicle at t0: class, size, motion, time in the image, zone and each model's position error after h s."""
+    track = tracks[tracks.trackId == tid]
+    now = track[np.isclose(track.t_s, t0)]
+    col.markdown(f"**Vehicle {tid}**, at t0 = {t0} s")
+    if now.empty:
+        col.info("Not in the image at this t0. Click a vehicle or a yellow zone dot on the map.")
+        return
+    v = now.iloc[0]
+    fmt = lambda x, f, unit: "–" if pd.isna(x) else f"{x:{f}} {unit}"
+    zone = zone_of(info["arms"], v.xCenter, v.yCenter, v.heading)
+    facts = {"class": CLASSES.get(v["class"], (v["class"],))[0],
+             "length × width": "–" if not (v.length > 0 and v.width > 0) else f"{v.length:.1f} × {v.width:.1f} m",
+             "speed": fmt(v.speed_kmh, ".0f", "km/h"), "acceleration": fmt(v.acc_mps2, "+.1f", "m/s²"),
+             "in the image for": f"{t0 - track.t_s.min():.0f} s", "zone": "–" if zone is None else labels[zone]}
+    col.table(pd.Series(facts, name="").to_frame())
+    i = np.flatnonzero((samples.trackId.to_numpy() == tid) & (samples.t0_s.to_numpy() == t0))
+    if not len(i):
+        col.caption("No prediction: visible for less than 0.4 s at t0.")
+    else:
+        n = int(h * info["rate_hz"])
+        true = paths["fut"][i[0], n - 1]
+        err = {m: np.linalg.norm(paths[m][i[0], n - 1] - true) for m in available}
+        col.table(pd.Series({m: fmt(e, ".1f", "m") for m, e in err.items()}, name=f"error after {h} s").to_frame())
+        col.caption(f"Distance between predicted and actual position after {h} s; – = the vehicle has left the image by then.")
+    col.caption("Click a yellow dot on the map to see a zone again.")
 
 
 with tab_map:
@@ -348,20 +392,28 @@ with tab_map:
         t0 = c1.select_slider("Time t0 [s]", options=options, key="t0")
         h = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="map_h")
         w = level2[(level2.t0_s == t0) & (level2.horizon_s == h)]
-        sel = st.session_state.get("zone", 0)
-        c_map, c_zone = st.columns([3, 1])
+        sel, vehicle = st.session_state.get("zone", 0), st.session_state.get("vehicle")
+        c_map, c_card = st.columns([3, 1])
         frames = [t for t in options if t0 <= t <= t0 + ANIMATION_S]
-        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, frames, h, models, sel),
+        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, frames, h, models, sel if vehicle is None else None, vehicle),
                                    width="stretch", key="map", on_select="rerun", selection_mode="points")
         # the selection stays set over reruns, so only a new click counts
         clicked = [p["customdata"] for p in event.selection.points if isinstance(p.get("customdata"), list)]
         if clicked and clicked[0] != st.session_state.get("last_click"):
             kind, ident, t = clicked[0]
-            st.session_state.update(last_click=clicked[0], clicked_t0=int(t), zone=int(ident))
+            st.session_state.update(last_click=clicked[0], clicked_t0=int(t))
+            # one card at a time: a zone click replaces the vehicle card and the other way round
+            if kind == "zone":
+                st.session_state.update(zone=int(ident), vehicle=None)
+            else:
+                st.session_state["vehicle"] = int(ident)
             st.rerun()                                      # whole app, so the time series follows the clicked zone
-        zone_panel(c_zone, labels[sel], w[w.arm == sel], h)
+        if vehicle is None:
+            zone_panel(c_card, labels[sel], w[w.arm == sel], h)
+        else:
+            vehicle_card(c_card, vehicle, t0, h)
         st.caption(f"**▶** under the map plays the next {ANIMATION_S // 60} min from t0 in the browser; the panel on the right and "
-                   "the table below belong to t0. Clicking a dot sets t0 to the moment shown. "
+                   "the table below belong to t0. Clicking a zone dot or a vehicle sets t0 to the moment shown. "
                    "Boxes: **blue** = car, **orange** = truck / bus; dot in the box: **white** = with prediction, **red** = visible too "
                    "briefly for a prediction. **White** line = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
         st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")

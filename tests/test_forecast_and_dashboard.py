@@ -143,6 +143,7 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         "np": np,
         "pd": pd,
         "go": _StubGO,
+        "PolyPath": PolyPath,
         "background_url": lambda _key, _src: None,
     }
     _exec_selected_nodes(
@@ -150,7 +151,7 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         str(DASHBOARD_PATH),
         ns,
         keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "CLASSES", "VALUES", "MAE", "PLAY_MS"},
-        keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "label_position", "moment_traces", "map_figure"},
+        keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "label_position", "zone_of", "moment_traces", "map_figure"},
     )
     return src, ns
 
@@ -314,6 +315,7 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "length": [4.5, 4.5],
             "width": [1.9, 1.9],
             "class": ["car", "car"],
+            "speed_kmh": [36.0, 36.0],
         })
         samples = pd.DataFrame({"trackId": [1], "t0_s": [15]})
         paths = {
@@ -345,7 +347,7 @@ class TestDashboardDuplicateZones(unittest.TestCase):
         self.assertNotIn('info["arms"][a]["name"]', self.dash_src)
         self.assertNotIn('info["arms"][sel]["name"]', self.dash_src)
         self.assertIn("format_func=lambda a: labels[a]", self.dash_src)
-        self.assertIn("zone_panel(c_zone, labels[sel],", self.dash_src)
+        self.assertIn("zone_panel(c_card, labels[sel],", self.dash_src)
         self.assertIn("zone_summary_table(w, info[\"arms\"])", self.dash_src)
 
 
@@ -360,6 +362,18 @@ class TestDashboardBoxes(unittest.TestCase):
         self.assertIsNone(xs[-1])
         np.testing.assert_allclose(xs[:5], [9.0, 11.0, 11.0, 9.0, 9.0], atol=1e-9)
         np.testing.assert_allclose(ys[:5], [22.0, 22.0, 18.0, 18.0, 22.0], atol=1e-9)
+
+
+class TestDashboardVehicleZone(unittest.TestCase):
+    def test_zone_of_needs_inside_and_inbound(self) -> None:
+        _, ns = load_dashboard_namespace()
+        arms = load_notebook_namespace()[1]["ARMS"][4]
+        zone_of = ns["zone_of"]
+        centre = np.mean(arms[2]["zone"], axis=0)
+        inbound = float(np.degrees(np.arctan2(arms[2]["dir_in"][1], arms[2]["dir_in"][0])))
+        self.assertEqual(zone_of(arms, *centre, inbound), 2)
+        self.assertIsNone(zone_of(arms, *centre, inbound + 180))      # leaving the intersection: not counted
+        self.assertIsNone(zone_of(arms, 0.0, 0.0, inbound))           # outside every zone
 
 
 class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
