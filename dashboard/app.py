@@ -131,6 +131,12 @@ def zone_summary_table(w: pd.DataFrame, arms: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=arm_ids).rename(columns=labels)
 
 
+def label_position(arm: dict, y_down: bool) -> str:
+    """Text position of a zone label next to its click dot (first point of the counting line), pointing away from the zone."""
+    dx, dy = np.array(arm["line"][0]) - np.mean(arm["zone"], axis=0)
+    return f"{'top' if (dy > 0) != y_down else 'bottom'} {'right' if dx > 0 else 'left'}"
+
+
 def map_figure(key, info, tracks, samples, paths, t0, h, models, selected):
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
@@ -145,12 +151,14 @@ def map_figure(key, info, tracks, samples, paths, t0, h, models, selected):
         fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor="rgba(0,200,255,0.12)", mode="lines", hoveron="fills",
                                  hoverinfo="text", text=f"zone {labels[a]}: click the yellow dot for its values", line=edge, showlegend=False))
         ln = np.array(arm["line"])
-        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[labels[a], ""], textposition="top center",
-                                 textfont=dict(color="yellow"), line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
-    # one clickable marker per zone (plotly reports clicks on points, not on filled areas)
-    centres = np.array([np.mean(arm["zone"], axis=0) for arm in info["arms"]])
-    fig.add_trace(go.Scatter(x=centres[:, 0], y=centres[:, 1], mode="markers", customdata=np.arange(len(centres)), name="zone (click)",
-                             marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
+        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines", line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
+    # one clickable marker per zone (plotly reports clicks on points, not on filled areas), at the corner of the zone where
+    # the counting line starts, so it does not sit in the traffic and look like a vehicle; the label sits next to it
+    corners = np.array([arm["line"][0] for arm in info["arms"]])
+    fig.add_trace(go.Scatter(x=corners[:, 0], y=corners[:, 1], mode="markers+text", customdata=np.arange(len(corners)), name="zone (click)",
+                             text=[labels[a] for a in range(len(info["arms"]))],
+                             textposition=[label_position(arm, info["y_down"]) for arm in info["arms"]],
+                             textfont=dict(color="yellow", size=14), marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
                              hovertext=[f"zone {labels[a]}: click for its values" for a in range(len(info["arms"]))], hoverinfo="text"))
     now = tracks[np.isclose(tracks.t_s, t0)]
     past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]

@@ -145,7 +145,7 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         str(DASHBOARD_PATH),
         ns,
         keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "VALUES", "MAE"},
-        keep_funcs={"lines", "zone_labels", "zone_summary_table", "map_figure"},
+        keep_funcs={"lines", "zone_labels", "zone_summary_table", "label_position", "map_figure"},
     )
     return src, ns
 
@@ -314,8 +314,8 @@ class TestDashboardDuplicateZones(unittest.TestCase):
         }
         fig = map_figure("exiD_20", info, tracks, samples, paths, 15, 5, ["GRU"], 0)
         fill_texts = [t["text"] for t in fig.traces if t.get("fill") == "toself"]
-        line_texts = [t["text"][0] for t in fig.traces if t.get("mode") == "lines+text"]
         marker_trace = next(t for t in fig.traces if t.get("name") == "zone (click)")
+        line_texts = marker_trace["text"]
 
         self.assertEqual(fill_texts, [
             "zone NW (0): click the yellow dot for its values",
@@ -329,6 +329,8 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "zone SE: click for its values",
         ])
         self.assertEqual(list(marker_trace["customdata"]), [0, 1, 2])
+        # click dots sit at the start of the counting line (zone corner), not in the zone centre
+        np.testing.assert_array_equal(np.c_[marker_trace["x"], marker_trace["y"]], [arm["line"][0] for arm in self.exid_arms])
 
         # Verify selector, side panel and summary table call sites do not use raw arm["name"]
         self.assertNotIn('info["arms"][a]["name"]', self.dash_src)
