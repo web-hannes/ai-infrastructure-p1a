@@ -105,6 +105,7 @@ def load_notebook_namespace() -> tuple[dict, dict]:
 class _StubFigure:
     def __init__(self) -> None:
         self.traces: list[dict] = []
+        self.data = self.traces          # plotly name of the trace list
         self.layout_images: list[dict] = []
 
     def add_layout_image(self, **kwargs) -> None:
@@ -130,6 +131,10 @@ class _StubGO:
     def Scatter(**kwargs) -> dict:
         return kwargs
 
+    @staticmethod
+    def Frame(**kwargs) -> dict:
+        return kwargs
+
 
 def load_dashboard_namespace() -> tuple[str, dict]:
     """Extract and execute actual constants and helpers from dashboard/app.py without Streamlit runtime."""
@@ -144,8 +149,8 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         src,
         str(DASHBOARD_PATH),
         ns,
-        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "VALUES", "MAE"},
-        keep_funcs={"lines", "zone_labels", "zone_summary_table", "label_position", "map_figure"},
+        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "VALUES", "MAE", "PLAY_MS"},
+        keep_funcs={"lines", "zone_labels", "zone_summary_table", "label_position", "moment_traces", "map_figure"},
     )
     return src, ns
 
@@ -312,7 +317,7 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "fut": np.zeros((1, 75, 2), dtype=np.float32),
             "GRU": np.zeros((1, 75, 2), dtype=np.float32),
         }
-        fig = map_figure("exiD_20", info, tracks, samples, paths, 15, 5, ["GRU"], 0)
+        fig = map_figure("exiD_20", info, tracks, samples, paths, [15], 5, ["GRU"], 0)
         fill_texts = [t["text"] for t in fig.traces if t.get("fill") == "toself"]
         marker_trace = next(t for t in fig.traces if t.get("name") == "zone (click)")
         line_texts = marker_trace["text"]
@@ -328,7 +333,7 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "zone NW (1): click for its values",
             "zone SE: click for its values",
         ])
-        self.assertEqual(list(marker_trace["customdata"]), [0, 1, 2])
+        self.assertEqual(list(marker_trace["customdata"]), [["zone", 0, 15], ["zone", 1, 15], ["zone", 2, 15]])
         # click dots sit at the start of the counting line (zone corner), not in the zone centre
         np.testing.assert_array_equal(np.c_[marker_trace["x"], marker_trace["y"]], [arm["line"][0] for arm in self.exid_arms])
 

@@ -33,7 +33,8 @@ COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#f
 ACTUAL_PATH = "#ff4fd8"
 VALUES = {"density [veh/km]": "density_veh_km", "flow [veh/h]": "flow_veh_h", "speed [km/h]": "speed_kmh"}
 MAE = {"density [veh/km]": "density [veh/km] MAE", "flow [veh/h]": "flow [veh/h] MAE", "speed [km/h]": "speed [km/h] MAE"}
-PLAY_PAUSE_S = {"slow": 2.0, "normal": 1.0, "fast": 0.5}     # seconds per frame; each frame redraws the map
+ANIMATION_S = 120                                         # the map plays t0 … t0 + 120 s in the browser
+PLAY_MS = {"½×": 2000, "1×": 1000, "2×": 500}             # milliseconds per animation frame (= 1 s of the recording)
 
 INTRO = """
 **How it works.** At every moment **t0** the system predicts where each vehicle will be during the next **h seconds**
@@ -98,7 +99,7 @@ def _background_url(key: str, source: str, mtime: float) -> str:
 def lines(segments):
     xs, ys = [], []
     for s in segments:
-        s = s[~np.isnan(s).any(axis=1)]
+        s = s[~np.isnan(s).any(axis=1)].astype(float).round(2)        # cm are enough and keep the animation frames small
         xs += list(s[:, 0]) + [None]
         ys += list(s[:, 1]) + [None]
     return xs, ys
@@ -137,7 +138,40 @@ def label_position(arm: dict, y_down: bool) -> str:
     return f"{'top' if (dy > 0) != y_down else 'bottom'} {'right' if dx > 0 else 'left'}"
 
 
-def map_figure(key, info, tracks, samples, paths, t0, h, models, selected):
+def moment_traces(info, tracks, samples, paths, t0, h, models):
+    """Everything on the map that changes with t0. Always the same list of traces, so animation frames can replace them."""
+    labels = zone_labels(info["arms"])
+    # one clickable marker per zone (plotly reports clicks on points, not on filled areas), at the corner of the zone where
+    # the counting line starts, so it does not sit in the traffic and look like a vehicle; the label sits next to it.
+    # Part of every frame, so a click also reports the moment shown.
+    corners = np.array([arm["line"][0] for arm in info["arms"]])
+    traces = [go.Scatter(x=corners[:, 0], y=corners[:, 1], mode="markers+text", name="zone (click)",
+                         customdata=[["zone", a, t0] for a in range(len(corners))], text=[labels[a] for a in range(len(corners))],
+                         textposition=[label_position(arm, info["y_down"]) for arm in info["arms"]], textfont=dict(color="yellow", size=14),
+                         marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
+                         hovertext=[f"zone {labels[a]}: click for its values" for a in range(len(corners))], hoverinfo="text")]
+    now = tracks[np.isclose(tracks.t_s, t0)]
+    past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]
+    xs, ys = lines([g[["xCenter", "yCenter"]].to_numpy() for _, g in past.groupby("trackId")])
+    traces.append(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="white", width=1.2), name="observed (last 2 s)", hoverinfo="skip"))
+    idx = np.flatnonzero(samples.t0_s.to_numpy() == t0)
+    n = int(h * info["rate_hz"])
+    p0 = paths["hist"][idx, -1:]
+    xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths["fut"][idx, :n])])
+    traces.append(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=ACTUAL_PATH, width=1.5, dash="dot"), name="actual path"))
+    for name in models:
+        xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths[name][idx, :n])])
+        traces.append(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=COLORS[name], width=1.8), name=f"predicted {name}"))
+    has = now.trackId.isin(samples.trackId.iloc[idx])
+    for mask, label, color in [(has, "vehicle with prediction", "white"), (~has, "visible too briefly", "#ff4b4b")]:
+        v = now[mask]
+        traces.append(go.Scatter(x=v.xCenter.round(2), y=v.yCenter.round(2), mode="markers", name=label,
+                                 marker=dict(size=6, color=color, line=dict(color="black", width=0.8))))
+    return traces
+
+
+def map_figure(key, info, tracks, samples, paths, t0s, h, models, selected):
+    """Map at t0s[0]: aerial image and zones stay, the rest is animated over t0s in the browser (no reload per frame)."""
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
     url = background_url(key, info["background"])
@@ -145,44 +179,37 @@ def map_figure(key, info, tracks, samples, paths, t0, h, models, selected):
         fig.add_layout_image(source=url, xref="x", yref="y", x=left, y=bottom if info["y_down"] else top, sizex=right - left,
                              sizey=abs(top - bottom), sizing="stretch", layer="below", yanchor="bottom" if info["y_down"] else "top")
     labels = zone_labels(info["arms"])
+    zones = []
     for a, arm in enumerate(info["arms"]):
         z = np.array(arm["zone"] + [arm["zone"][0]])
         edge = dict(color="white", width=3) if a == selected else dict(color="rgba(0,200,255,0.8)", width=0.8)
-        fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor="rgba(0,200,255,0.12)", mode="lines", hoveron="fills",
-                                 hoverinfo="text", text=f"zone {labels[a]}: click the yellow dot for its values", line=edge, showlegend=False))
+        zones.append(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor="rgba(0,200,255,0.12)", mode="lines", hoveron="fills",
+                                hoverinfo="text", text=f"zone {labels[a]}: click the yellow dot for its values", line=edge, showlegend=False))
         ln = np.array(arm["line"])
-        fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines", line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
-    # one clickable marker per zone (plotly reports clicks on points, not on filled areas), at the corner of the zone where
-    # the counting line starts, so it does not sit in the traffic and look like a vehicle; the label sits next to it
-    corners = np.array([arm["line"][0] for arm in info["arms"]])
-    fig.add_trace(go.Scatter(x=corners[:, 0], y=corners[:, 1], mode="markers+text", customdata=np.arange(len(corners)), name="zone (click)",
-                             text=[labels[a] for a in range(len(info["arms"]))],
-                             textposition=[label_position(arm, info["y_down"]) for arm in info["arms"]],
-                             textfont=dict(color="yellow", size=14), marker=dict(size=14, color="yellow", symbol="circle", line=dict(color="black", width=1.5)),
-                             hovertext=[f"zone {labels[a]}: click for its values" for a in range(len(info["arms"]))], hoverinfo="text"))
-    now = tracks[np.isclose(tracks.t_s, t0)]
-    past = tracks[(tracks.t_s > t0 - 2) & (tracks.t_s <= t0 + 1e-6) & tracks.trackId.isin(now.trackId)]
-    xs, ys = lines([g[["xCenter", "yCenter"]].to_numpy() for _, g in past.groupby("trackId")])
-    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color="white", width=1.2), name="observed (last 2 s)", hoverinfo="skip"))
-    idx = np.flatnonzero(samples.t0_s.to_numpy() == t0)
-    n = int(h * info["rate_hz"])
-    p0 = paths["hist"][idx, -1:]
-    xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths["fut"][idx, :n])])
-    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=ACTUAL_PATH, width=1.5, dash="dot"), name="actual path"))
-    for name in models:
-        xs, ys = lines([np.vstack([a, b]) for a, b in zip(p0, paths[name][idx, :n])])
-        fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=COLORS[name], width=1.8), name=f"predicted {name}"))
-    has = now.trackId.isin(samples.trackId.iloc[idx])
-    for mask, label, color in [(has, "vehicle with prediction", "white"), (~has, "visible too briefly", "#ff4b4b")]:
-        fig.add_trace(go.Scatter(x=now.xCenter[mask], y=now.yCenter[mask], mode="markers", name=label,
-                                 marker=dict(size=6, color=color, line=dict(color="black", width=0.8))))
+        zones.append(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines", line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
+    for trace in zones + moment_traces(info, tracks, samples, paths, t0s[0], h, models):
+        fig.add_trace(trace)
+    if len(t0s) > 1:
+        # every frame holds all traces, also the unchanged zones: plotly loses the drawn element of traces left out of a frame,
+        # and clicking a point (selection) then fails
+        fig.frames = [go.Frame(name=str(t), data=zones + moment_traces(info, tracks, samples, paths, t, h, models)) for t in t0s]
+        # redraw=False: only the moving traces are updated, the aerial image is not loaded again (no flicker). No transition:
+        # paths have a different number of points in every frame, plotly would morph them into lines across the scene.
+        play = lambda ms: dict(frame=dict(duration=ms, redraw=False), transition=dict(duration=0), fromcurrent=True, mode="immediate")
+        jump = dict(frame=dict(duration=0, redraw=False), transition=dict(duration=0), mode="immediate")
+        fig.update_layout(
+            updatemenus=[dict(type="buttons", direction="left", x=0, y=0, xanchor="left", yanchor="top", pad=dict(t=40, r=10),
+                              buttons=[dict(label=f"▶ {name}", method="animate", args=[None, play(ms)]) for name, ms in PLAY_MS.items()]
+                              + [dict(label="⏸", method="animate", args=[[None], jump])])],
+            sliders=[dict(x=0.32, len=0.68, y=0, yanchor="top", pad=dict(t=30), currentvalue=dict(prefix="t0 = ", suffix=" s"),
+                          steps=[dict(label=str(t), method="animate", args=[[str(t)], jump]) for t in t0s])])
     xr = [tracks.xCenter.min() - 8, tracks.xCenter.max() + 8]
     yr = [tracks.yCenter.min() - 8, tracks.yCenter.max() + 8]
     fig.update_xaxes(range=xr, showgrid=False, constrain="domain", title="x [m]")
     fig.update_yaxes(range=yr[::-1] if info["y_down"] else yr, showgrid=False, scaleanchor="x", constrain="domain", title="y [m]")
     aspect = (yr[1] - yr[0]) / (xr[1] - xr[0])
-    fig.update_layout(height=int(np.clip(1100 * aspect, 320, 760)), margin=dict(l=10, r=10, t=30, b=10), uirevision=key,
-                      legend=dict(orientation="h", y=1.02), plot_bgcolor="#3a3a3a", title=f"t0 = {t0} s, prediction for the next {h} s")
+    fig.update_layout(height=int(np.clip(1100 * aspect, 320, 760)) + 90, margin=dict(l=10, r=10, t=30, b=100), uirevision=key,
+                      legend=dict(orientation="h", y=1.02), plot_bgcolor="#3a3a3a", title=f"prediction for the next {h} s")
     return fig
 
 
@@ -213,7 +240,9 @@ with st.expander("Glossary"):
 t0_values = np.sort(samples.t0_s.unique())
 t0_values = t0_values[t0_values >= 15]                   # traffic variables are evaluated from t0 = 15 s on
 if st.session_state.get("key") != key:
-    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), playing=False, zone=0)
+    st.session_state.update(key=key, t0=int(t0_values[min(30, len(t0_values) - 1)]), zone=0, last_click=None)
+if "clicked_t0" in st.session_state:                      # a click on the map reports the moment shown; set before the slider exists
+    st.session_state["t0"] = st.session_state.pop("clicked_t0")
 tab_map, tab_ts, tab_err, tab_sens = st.tabs(["Map", "Time series", "Accuracy", "Worse input data"])
 
 with tab_ts:
@@ -273,9 +302,6 @@ with tab_sens:
                                 title="Level 2: error of the predicted density (with inflow)"), width="stretch")
         c2.caption("The traffic variables are more robust: even with noisy input the prediction stays below the naive guess on clean data (blue).")
 
-playing = st.session_state.get("playing", False)
-pause = PLAY_PAUSE_S[st.session_state.get("play_speed", "normal")]
-
 def zone_panel(col, name, w, h):
     """Values of the clicked zone for the next h seconds: actual vs. every model and the naive guess."""
     col.markdown(f"**Zone {name}**, next {h} s")
@@ -295,37 +321,28 @@ def zone_panel(col, name, w, h):
 
 
 with tab_map:
-    @st.fragment(run_every=pause if playing else None)
+    @st.fragment
     def map_view():
         options = [int(v) for v in t0_values]
-        if st.session_state.get("playing"):
-            i = int(np.searchsorted(t0_values, st.session_state["t0"], side="right"))
-            if i < len(options):
-                st.session_state["t0"] = options[i]
-            else:
-                st.session_state["playing"] = False
-                st.rerun()
         c1, c2 = st.columns([5, 2])
         t0 = c1.select_slider("Time t0 [s]", options=options, key="t0")
         h = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="map_h")
-        p1, p2 = st.columns([2, 5])
-        if p1.button("⏸ Stop" if playing else "▶ Play", width="stretch"):
-            st.session_state["playing"] = not playing
-            st.rerun()
-        speed = p2.select_slider("Speed", options=list(PLAY_PAUSE_S), value="normal", key="play_speed", label_visibility="collapsed")
-        if playing and PLAY_PAUSE_S[speed] != pause:
-            st.rerun()
         w = level2[(level2.t0_s == t0) & (level2.horizon_s == h)]
         sel = st.session_state.get("zone", 0)
         c_map, c_zone = st.columns([3, 1])
-        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, t0, h, models, sel),
+        frames = [t for t in options if t0 <= t <= t0 + ANIMATION_S]
+        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, frames, h, models, sel),
                                    width="stretch", key="map", on_select="rerun", selection_mode="points")
-        clicked = [p["customdata"] for p in event.selection.points if isinstance(p.get("customdata"), (int, float))]
-        if clicked and int(clicked[0]) != sel:
-            st.session_state["zone"] = int(clicked[0])
+        # the selection stays set over reruns, so only a new click counts
+        clicked = [p["customdata"] for p in event.selection.points if isinstance(p.get("customdata"), list)]
+        if clicked and clicked[0] != st.session_state.get("last_click"):
+            kind, ident, t = clicked[0]
+            st.session_state.update(last_click=clicked[0], clicked_t0=int(t), zone=int(ident))
             st.rerun()                                      # whole app, so the time series follows the clicked zone
         zone_panel(c_zone, labels[sel], w[w.arm == sel], h)
-        st.caption("**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
+        st.caption(f"**▶** under the map plays the next {ANIMATION_S // 60} min from t0 in the browser; the panel on the right and "
+                   "the table below belong to t0. Clicking a dot sets t0 to the moment shown. "
+                   "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
         st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")
         st.dataframe(zone_summary_table(w, info["arms"]), width="stretch")
 
