@@ -4,6 +4,7 @@
 
 **Prediction-Notebook**
 - ✓ **P-01** Neu ins Bild kommende Fahrzeuge mit Durchschnitt statt typischem Wert schätzen. *Warum: Der typische Wert ist meist 0 → Vorhersage liegt immer unter dem echten Wert.*
+- **P-05** Entscheiden: Mittelwert (P-01) behalten oder zurück zum Median? *Warum: Mittelwert = im Schnitt richtig, aber größerer mittlerer Fehler (1 s: 2,4 statt 1,4 Fz/km); Median = kleinerer Fehler, aber immer zu niedrig.*
 
 **Allgemein**
 - ✓ **G-01** Python-Cache-Datei aus dem Repo entfernen. *Warum: wurde versehentlich mitcommittet und ändert sich bei jedem Testlauf.*
@@ -28,6 +29,7 @@ IDs: `P` = Prediction-Notebook (`inD_prediction_notebook.ipynb`), `D` = Dashboar
 
 ### Prediction-Notebook
 - [x] **P-01** `inD_prediction_notebook` 6 (`level2_recording`, Inflow) — Inflow nicht als Median der letzten 10 min schätzen, sondern als Mittelwert bzw. Ankunftsrate × h. *Median ist bei kurzen Fenstern meist 0 → GRU sagt 0 vorher, obwohl Verkehr kommt (inD 00 Dichte: 19 % / 29 % der Fenster bei 3 / 5 s, dort im Mittel 18 / 15 Fz/km); bei 10–15 s ist er > 0 und wird immer addiert → 23 % / 12 % der Fenster vorhergesagt > 0 bei tatsächlich leerer Zone. Hauptgrund, warum GRU im Time-Series-Tab immer unter „actual“ liegt: Zerlegung inD 00 Dichte (Mittel, veh/km, h = 3/5/10 s): sichtbare Fahrzeuge echt 7,7/6,0/4,0 vs. GRU 7,6/5,9/4,1 (fast perfekt); neue Fahrzeuge echt 5,5/7,2/9,3 vs. Schätzung 0,8/0,8/5,6. Zonen liegen am Bildrand → neue Fahrzeuge machen 40–70 % der Dichte aus. Skript: Session-Scratchpad `gru_low.py`.*
+- [ ] **P-05** `inD_prediction_notebook` 6 (`level2_recording`) + Texte 6 / 9.3 / 11 — Nach P-01 entscheiden: Mittelwert oder Median für den Inflow, danach Interpretationstexte anpassen (erwähnen noch Median, Zahlen veraltet). Gemessen 18.12. (inD-Test, gleiche Modelle, GRU+inflow Dichte, h = 1/3/5/10/15 s): Median MAE 1,39/4,16/5,61/6,39/6,42, Bias −0,98/−3,77/−4,36/−2,18/−1,54 Fz/km; Mittelwert MAE 2,37/5,95/6,79/6,88/6,86, Bias +0,26/+0,15/+0,13/+0,21/+0,46; naiv 6,12/8,76/9,13/9,19/9,17 (beide schlagen naiv). *Der Median minimiert den absoluten Fehler, ist aber verzerrt (meist 0); der Mittelwert ist unverzerrt (Zeitreihe liegt auf dem echten Niveau), streut aber mehr. Skript: Session-Scratchpad `p01_compare.py`.*
 
 
 ### Dashboard
