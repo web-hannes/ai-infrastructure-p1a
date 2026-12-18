@@ -138,7 +138,6 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         "np": np,
         "pd": pd,
         "go": _StubGO,
-        "sample_colorscale": lambda _scale, _vals: ["rgb(100, 150, 50)"],
         "background_url": lambda _key, _src: None,
     }
     _exec_selected_nodes(
@@ -313,17 +312,15 @@ class TestDashboardDuplicateZones(unittest.TestCase):
             "fut": np.zeros((1, 75, 2), dtype=np.float32),
             "GRU": np.zeros((1, 75, 2), dtype=np.float32),
         }
-        zones = pd.DataFrame({"pred": [11.0, 44.0, 77.0], "true": [12.0, 55.0, 88.0]}, index=[0, 1, 2])
-
-        fig = map_figure("exiD_20", info, tracks, samples, paths, zones, 15, 5, ["GRU"], 100.0, 0)
+        fig = map_figure("exiD_20", info, tracks, samples, paths, 15, 5, ["GRU"], 0)
         fill_texts = [t["text"] for t in fig.traces if t.get("fill") == "toself"]
         line_texts = [t["text"][0] for t in fig.traces if t.get("mode") == "lines+text"]
         marker_trace = next(t for t in fig.traces if t.get("name") == "zone (click)")
 
         self.assertEqual(fill_texts, [
-            "zone NW (0): predicted 11, actual 12 veh/km",
-            "zone NW (1): predicted 44, actual 55 veh/km",
-            "zone SE: predicted 77, actual 88 veh/km",
+            "zone NW (0): click the yellow dot for its values",
+            "zone NW (1): click the yellow dot for its values",
+            "zone SE: click the yellow dot for its values",
         ])
         self.assertEqual(line_texts, ["NW (0)", "NW (1)", "SE"])
         self.assertEqual(marker_trace["hovertext"], [

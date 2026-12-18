@@ -20,7 +20,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from PIL import Image
-from plotly.colors import sample_colorscale
 
 ROOT = Path(__file__).resolve().parents[1]
 DASH = ROOT / "prediction_outputs" / "dashboard"
@@ -38,7 +37,7 @@ PLAY_PAUSE_S = {"slow": 2.0, "normal": 1.0, "fast": 0.5}     # seconds per frame
 
 INTRO = """
 **How it works.** At every moment **t0** the system predicts where each vehicle will be during the next **h seconds**
-(h = **horizon**). From the predicted paths it computes for every approach (**zone**, coloured area in front of a yellow
+(h = **horizon**). From the predicted paths it computes for every approach (**zone**, blue area in front of a yellow
 counting line) how full it will be (**density**), how many vehicles pass (**flow**) and how fast they drive (**speed**),
 and compares this with what **actually** happened. Vehicles that appear only after t0 are added as an estimate (**inflow**).
 """
@@ -132,7 +131,7 @@ def zone_summary_table(w: pd.DataFrame, arms: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=arm_ids).rename(columns=labels)
 
 
-def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max, selected):
+def map_figure(key, info, tracks, samples, paths, t0, h, models, selected):
     fig = go.Figure()
     left, right, bottom, top = info["extent"]
     url = background_url(key, info["background"])
@@ -142,15 +141,9 @@ def map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_
     labels = zone_labels(info["arms"])
     for a, arm in enumerate(info["arms"]):
         z = np.array(arm["zone"] + [arm["zone"][0]])
-        if a in zones.index and not np.isnan(zones.loc[a, "pred"]):
-            pred, true = zones.loc[a, "pred"], zones.loc[a, "true"]
-            rgb = sample_colorscale("RdYlGn_r", [float(np.clip(pred / density_max, 0, 1))])[0]
-            fill, text = rgb.replace("rgb", "rgba").replace(")", ", 0.45)"), f"zone {labels[a]}: predicted {pred:.0f}, actual {true:.0f} veh/km"
-        else:
-            fill, text = "rgba(0,200,255,0.12)", f"zone {labels[a]}"
         edge = dict(color="white", width=3) if a == selected else dict(color="rgba(0,200,255,0.8)", width=0.8)
-        fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor=fill, mode="lines", hoveron="fills", hoverinfo="text",
-                                 text=text, line=edge, showlegend=False))
+        fig.add_trace(go.Scatter(x=z[:, 0], y=z[:, 1], fill="toself", fillcolor="rgba(0,200,255,0.12)", mode="lines", hoveron="fills",
+                                 hoverinfo="text", text=f"zone {labels[a]}: click the yellow dot for its values", line=edge, showlegend=False))
         ln = np.array(arm["line"])
         fig.add_trace(go.Scatter(x=ln[:, 0], y=ln[:, 1], mode="lines+text", text=[labels[a], ""], textposition="top center",
                                  textfont=dict(color="yellow"), line=dict(color="yellow", width=2), showlegend=False, hoverinfo="skip"))
@@ -274,8 +267,6 @@ with tab_sens:
 
 playing = st.session_state.get("playing", False)
 pause = PLAY_PAUSE_S[st.session_state.get("play_speed", "normal")]
-ref = level2.loc[level2.variant == "reference", "density_veh_km"]
-density_max = max(float(ref.quantile(0.95)), 1.0)
 
 def zone_panel(col, name, w, h):
     """Values of the clicked zone for the next h seconds: actual vs. every model and the naive guess."""
@@ -317,19 +308,16 @@ with tab_map:
         if playing and PLAY_PAUSE_S[speed] != pause:
             st.rerun()
         w = level2[(level2.t0_s == t0) & (level2.horizon_s == h)]
-        zones = pd.DataFrame({"pred": w[w.variant == MAIN].set_index("arm").density_veh_km,
-                              "true": w[w.variant == "reference"].set_index("arm").density_veh_km})
         sel = st.session_state.get("zone", 0)
         c_map, c_zone = st.columns([3, 1])
-        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, zones, t0, h, models, density_max, sel),
+        event = c_map.plotly_chart(map_figure(key, info, tracks, samples, paths, t0, h, models, sel),
                                    width="stretch", key="map", on_select="rerun", selection_mode="points")
         clicked = [p["customdata"] for p in event.selection.points if isinstance(p.get("customdata"), (int, float))]
         if clicked and int(clicked[0]) != sel:
             st.session_state["zone"] = int(clicked[0])
             st.rerun()                                      # whole app, so the time series follows the clicked zone
         zone_panel(c_zone, labels[sel], w[w.arm == sel], h)
-        st.caption(f"**Zone colour** = predicted density of the next {h} s (GRU + inflow): green = free, red = full (from {density_max:.0f} veh/km). "
-                   "**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
+        st.caption("**White** = observed path, **coloured** = predicted path, **pink dotted** = actual path.")
         st.markdown(f"**Next {h} s per zone: prediction vs. actual** (belongs to the current t0)")
         st.dataframe(zone_summary_table(w, info["arms"]), width="stretch")
 
