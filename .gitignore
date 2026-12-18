@@ -7,3 +7,4 @@
 /prediction_*
 /dashboard/static/*
 !/dashboard/static/.gitkeep
+__pycache__/

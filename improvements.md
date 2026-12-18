@@ -6,7 +6,7 @@
 - **P-01** Neu ins Bild kommende Fahrzeuge mit Durchschnitt statt typischem Wert schätzen. *Warum: Der typische Wert ist meist 0 → Vorhersage liegt immer unter dem echten Wert.*
 
 **Allgemein**
-- **G-01** Python-Cache-Datei aus dem Repo entfernen. *Warum: wurde versehentlich mitcommittet und ändert sich bei jedem Testlauf.*
+- ✓ **G-01** Python-Cache-Datei aus dem Repo entfernen. *Warum: wurde versehentlich mitcommittet und ändert sich bei jedem Testlauf.*
 
 **Dashboard**
 - **D-01** Umschalter: Modell nur auf Fahrzeugen bewerten, die bei t0 schon sichtbar sind. *Warum: Sonst ist der Fehler des Modells mit dem der festen Schätzregel vermischt.*
@@ -23,7 +23,7 @@
 
 ## Details (für KI)
 
-Format: `- [ ] **ID** `Ort` — Was ändern. *Warum.*` · Status: `[ ]` offen, `[x]` erledigt, `[-]` verworfen.
+Format: `- [ ] **ID** `Ort` — Was ändern. *Warum.*` · Status: `[ ]` offen, `[x]` erledigt, `[-]` verworfen (in der Kurzfassung: ✓ erledigt).
 IDs: `P` = Prediction-Notebook (`inD_prediction_notebook.ipynb`), `D` = Dashboard (`dashboard/app.py`), `G` = allgemein.
 
 ### Prediction-Notebook
@@ -47,4 +47,4 @@ IDs: `P` = Prediction-Notebook (`inD_prediction_notebook.ipynb`), `D` = Dashboar
 - [ ] **D-09** `dashboard/app.py` `map_figure` / `map_view` + Export (Abschnitt 10) — Fahrzeugmarker klickbar (`customdata` = trackId, wie bei den Zonenpunkten); Klick ersetzt rechts die Zonenkarte (`zone_panel`) durch eine Fahrzeugkarte (Auswahl in `session_state`, z. B. `selected = ("vehicle", trackId)` bzw. `("zone", arm)`; Klick auf Zone ersetzt die Fahrzeugkarte wieder durch die Zonenkarte; es ist immer genau eine Karte sichtbar). Inhalt: trackId, Klasse (car / truck_bus bzw. Originalklasse), Länge × Breite, Geschwindigkeit [km/h], Beschleunigung [m/s²] (längs), Zeit im Bild bisher, aktuelle Zone bzw. Zufahrt, und je Modell der Fehler der Vorhersage nach h s (Abstand vorhergesagt ↔ tatsächlich, „–“ wenn Fahrzeug bis dahin das Bild verlässt). Export muss dafür pro Punkt `class`, `length`, `width`, Geschwindigkeit und Beschleunigung in `tracks.csv.gz` schreiben (jetzt nur Position; zusammen mit D-03 umsetzen). *Dashboard zeigt nur Zonenwerte; einzelne gute/schlechte Vorhersagen sind nicht nachvollziehbar.*
 
 ### Allgemein
-- [ ] **G-01** Repo — `tests/__pycache__/*.pyc` aus Git entfernen (`git rm --cached`) und `__pycache__/` in `.gitignore`. *Commit 5bbe86c hat eine kompilierte Python-Cache-Datei eingecheckt; ändert sich bei jedem Testlauf → unnötige Diffs/Konflikte.*
+- [x] **G-01** Repo — `tests/__pycache__/*.pyc` aus Git entfernen (`git rm --cached`) und `__pycache__/` in `.gitignore`. *Commit 5bbe86c hat eine kompilierte Python-Cache-Datei eingecheckt; ändert sich bei jedem Testlauf → unnötige Diffs/Konflikte.*
