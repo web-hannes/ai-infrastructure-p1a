@@ -161,6 +161,14 @@ def zone_summary_table(w: pd.DataFrame, arms: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=arm_ids).rename(columns=labels)
 
 
+def wape(history: pd.DataFrame, col: str) -> float:
+    """Error so far of the main model in %: sum |predicted - actual| / sum actual over the windows where both exist.
+    Weighted, because the actual value is often 0, and a mean of single percentages would divide by 0."""
+    both = history.pivot(index="t0_s", columns="label", values=col).reindex(columns=[MAIN, "actual"]).dropna()
+    total = both["actual"].sum()
+    return 100 * (both[MAIN] - both["actual"]).abs().sum() / total if total > 0 else np.nan
+
+
 def label_position(arm: dict, y_down: bool) -> str:
     """Text position of a zone label next to its click dot (first point of the counting line), pointing away from the zone."""
     dx, dy = np.array(arm["line"][0]) - np.mean(arm["zone"], axis=0)
@@ -357,18 +365,24 @@ with tab_sens:
                                 title="Level 2: error of the predicted density (with inflow)"), width="stretch")
         c2.caption("The traffic variables are more robust: even with noisy input the prediction stays below the naive guess on clean data (blue).")
 
-def zone_panel(col, name, w, h):
-    """Values of the clicked zone for the next h seconds: actual vs. every model and the naive guess."""
+def zone_panel(col, name, w, h, history):
+    """Values of the clicked zone for the next h seconds: actual vs. every model and the naive guess, with the GRU error now
+    and so far (history = this zone and horizon from the start up to t0)."""
     col.markdown(f"**Zone {name}**, next {h} s")
     rows = w.set_index("label")
     for label, c in VALUES.items():
         true = rows[c].get("actual", np.nan)
         pred = rows[c].get(MAIN, np.nan)
+        so_far = wape(history, c)
         if pd.isna(pred):
             col.metric(f"{label} (GRU)", "–")
         else:
-            col.metric(f"{label} (GRU)", f"{pred:.0f}", f"{pred - true:+.0f} vs. actual {true:.0f}" if pd.notna(true) else None,
-                       delta_color="off")
+            # starts with the signed error, so the arrow points the right way; % only where the actual value is not 0
+            now = None if pd.isna(true) else f"{pred - true:+.0f}" + (f" ({(pred - true) / true:+.0%})" if true > 0 else "") + f" vs. actual {true:.0f}"
+            col.metric(f"{label} (GRU)", f"{pred:.0f}", now, delta_color="off")
+        col.caption("error so far: " + ("–" if pd.isna(so_far) else f"{so_far:.0f} %"),
+                    help="All windows of this zone and horizon from the start up to t0: sum of |predicted − actual| divided by the "
+                         "sum of the actual values (a % per window would divide by 0 for empty zones).")
     table = rows.loc[[l for l in ORDER if l in rows.index], list(VALUES.values())]
     table.columns = [c.split(" [")[0] for c in VALUES]
     col.dataframe(table.round(0), width="stretch")
@@ -428,7 +442,7 @@ with tab_map:
                 st.session_state["vehicle"] = int(ident)
             st.rerun()                                      # whole app, so the time series follows the clicked zone
         if vehicle is None:
-            zone_panel(c_card, labels[sel], w[w.arm == sel], h)
+            zone_panel(c_card, labels[sel], w[w.arm == sel], h, level2[(level2.arm == sel) & (level2.horizon_s == h) & (level2.t0_s <= t0)])
         else:
             vehicle_card(c_card, vehicle, t0, h)
         st.caption(f"**▶** under the map plays the next {ANIMATION_S // 60} min from t0 in the browser; the panel on the right and "

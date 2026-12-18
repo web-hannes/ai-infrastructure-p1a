@@ -151,7 +151,7 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         str(DASHBOARD_PATH),
         ns,
         keep_assigns={"MAIN", "LABELS", "ORDER", "COLORS", "ACTUAL_PATH", "CLASSES", "VALUES", "MAE", "PLAY_MS"},
-        keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "label_position", "zone_of", "moment_traces", "map_figure"},
+        keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "wape", "label_position", "zone_of", "moment_traces", "map_figure"},
     )
     return src, ns
 
@@ -374,6 +374,18 @@ class TestDashboardVehicleZone(unittest.TestCase):
         self.assertEqual(zone_of(arms, *centre, inbound), 2)
         self.assertIsNone(zone_of(arms, *centre, inbound + 180))      # leaving the intersection: not counted
         self.assertIsNone(zone_of(arms, 0.0, 0.0, inbound))           # outside every zone
+
+
+class TestDashboardWape(unittest.TestCase):
+    def test_wape_weights_by_actual_and_skips_missing_windows(self) -> None:
+        _, ns = load_dashboard_namespace()
+        main = ns["MAIN"]
+        history = pd.DataFrame({"t0_s": [15, 15, 16, 16, 17, 17, 18],
+                                "label": [main, "actual", main, "actual", main, "actual", main],
+                                "speed_kmh": [30.0, 40.0, 5.0, 0.0, np.nan, 20.0, 50.0]})
+        # windows 15 and 16 count (|30-40| + |5-0|) / (40 + 0); 17 has no prediction, 18 no actual value
+        self.assertAlmostEqual(ns["wape"](history, "speed_kmh"), 100 * 15 / 40)
+        self.assertTrue(np.isnan(ns["wape"](history[history.t0_s == 16], "speed_kmh")))   # actual sum 0
 
 
 class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
