@@ -150,7 +150,7 @@ def load_dashboard_namespace() -> tuple[str, dict]:
         src,
         str(DASHBOARD_PATH),
         ns,
-        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "CLASSES", "VALUES", "MAE", "PLAY_MS"},
+        keep_assigns={"MAIN", "LABELS", "ORDER", "COLORS", "ACTUAL_PATH", "CLASSES", "VALUES", "MAE", "PLAY_MS"},
         keep_funcs={"lines", "boxes", "zone_labels", "zone_summary_table", "label_position", "zone_of", "moment_traces", "map_figure"},
     )
     return src, ns
@@ -259,16 +259,16 @@ class TestDashboardDuplicateZones(unittest.TestCase):
 
     def test_exid_summary_table_keeps_both_nw_zones_under_correct_ids(self) -> None:
         zone_summary_table = self.dash_ns["zone_summary_table"]
-        main_variant = self.dash_ns["MAIN"]
+        main_label = self.dash_ns["MAIN"]
 
         # Distinct values for arm 0 (NW), arm 1 (NW), arm 2 (SE), intentionally shuffled row order
         w = pd.DataFrame([
-            {"variant": main_variant, "arm": 1, "density_veh_km": 44.2, "flow_veh_h": 440.1, "speed_kmh": 41.3},
-            {"variant": main_variant, "arm": 0, "density_veh_km": 11.4, "flow_veh_h": 1100.2, "speed_kmh": 81.1},
-            {"variant": main_variant, "arm": 2, "density_veh_km": 77.0, "flow_veh_h": 770.0, "speed_kmh": np.nan},
-            {"variant": "reference", "arm": 2, "density_veh_km": 88.0, "flow_veh_h": 880.0, "speed_kmh": 92.4},
-            {"variant": "reference", "arm": 0, "density_veh_km": 12.1, "flow_veh_h": 1200.4, "speed_kmh": 82.2},
-            {"variant": "reference", "arm": 1, "density_veh_km": 55.3, "flow_veh_h": 550.2, "speed_kmh": 42.1},
+            {"label": main_label, "arm": 1, "density_veh_km": 44.2, "flow_veh_h": 440.1, "speed_kmh": 41.3},
+            {"label": main_label, "arm": 0, "density_veh_km": 11.4, "flow_veh_h": 1100.2, "speed_kmh": 81.1},
+            {"label": main_label, "arm": 2, "density_veh_km": 77.0, "flow_veh_h": 770.0, "speed_kmh": np.nan},
+            {"label": "actual", "arm": 2, "density_veh_km": 88.0, "flow_veh_h": 880.0, "speed_kmh": 92.4},
+            {"label": "actual", "arm": 0, "density_veh_km": 12.1, "flow_veh_h": 1200.4, "speed_kmh": 82.2},
+            {"label": "actual", "arm": 1, "density_veh_km": 55.3, "flow_veh_h": 550.2, "speed_kmh": 42.1},
         ])
 
         tbl = zone_summary_table(w, self.exid_arms)

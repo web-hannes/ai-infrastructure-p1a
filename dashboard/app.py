@@ -26,9 +26,16 @@ ROOT = Path(__file__).resolve().parents[1]
 DASH = ROOT / "prediction_outputs" / "dashboard"
 STATIC = Path(__file__).resolve().parent / "static"     # served at app/static/ (server.enableStaticServing)
 MAX_IMAGE_PX = 2000                                       # exiD images are ~6000 px wide
-MAIN = "GRU+inflow"
-LABEL = {"reference": "actual", MAIN: "prediction GRU", "LSTM+inflow": "prediction LSTM", "CA+inflow": "prediction CA",
-         "CV+inflow": "prediction CV", "naive": "naive: last h s repeated"}
+# Evaluation modes: exported variant -> shown label. "all": every vehicle, the prediction plus the inflow estimate for vehicles
+# appearing after t0 (the fixed rule is mixed in); "visible": only the vehicles visible at t0, so the prediction alone is rated.
+MODES = {"all vehicles: prediction + inflow estimate": "all", "only vehicles visible at t0: prediction alone": "visible"}
+LABELS = {"all": {"reference": "actual", "GRU+inflow": "prediction GRU", "LSTM+inflow": "prediction LSTM", "CA+inflow": "prediction CA",
+                  "CV+inflow": "prediction CV", "naive": "naive: last h s repeated"},
+          "visible": {"actual (visible at t0)": "actual", "GRU": "prediction GRU", "LSTM": "prediction LSTM", "CA": "prediction CA",
+                      "CV": "prediction CV"}}
+ERRORS = {"all": "level2_errors.csv", "visible": "level2_errors_visible.csv"}
+MAIN = "prediction GRU"
+ORDER = list(LABELS["all"].values())                       # table and legend order
 COLORS = {"actual": "#8c8c8c", "prediction GRU": "#2ca02c", "prediction CA": "#ff7f0e", "naive: last h s repeated": "#1f77b4",
           "prediction LSTM": "#9467bd", "prediction CV": "#7f7f7f", "GRU": "#2ca02c", "CA": "#ff7f0e", "CV": "#7f7f7f", "LSTM": "#9467bd"}
 ACTUAL_PATH = "#ff4fd8"
@@ -42,7 +49,8 @@ INTRO = """
 **How it works.** At every moment **t0** the system predicts where each vehicle will be during the next **h seconds**
 (h = **horizon**). From the predicted paths it computes for every approach (**zone**, blue area in front of a yellow
 counting line) how full it will be (**density**), how many vehicles pass (**flow**) and how fast they drive (**speed**),
-and compares this with what **actually** happened. Vehicles that appear only after t0 are added as an estimate (**inflow**).
+and compares this with what **actually** happened. Vehicles that appear only after t0 are added as an estimate (**inflow**);
+in the sidebar you can leave them out and rate the prediction alone on the vehicles visible at t0.
 """
 GLOSSARY = """
 | Term | Meaning |
@@ -76,11 +84,16 @@ def load(key: str):
         st.error(f"{key} was exported by an older notebook version. Run Section 10 of inD_prediction_notebook.ipynb again.")
         st.stop()
     z = np.load(d / "paths.npz")
-    level2 = pd.read_csv(d / "level2.csv.gz").assign(label=lambda x: x.variant.map(LABEL))
-    errors = pd.read_csv(d / "level2_errors.csv")
-    errors = errors[errors.variant.isin(LABEL)].assign(label=lambda x: x.variant.map(LABEL))
-    return (tracks, pd.read_csv(d / "samples.csv"), {k: z[k] for k in z.files}, level2,
-            pd.read_csv(d / "level1.csv"), errors)
+    return tracks, pd.read_csv(d / "samples.csv"), {k: z[k] for k in z.files}, pd.read_csv(d / "level1.csv")
+
+
+@st.cache_data
+def traffic(key: str, mode: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Traffic variables per zone and window, and the mean errors per horizon, of one evaluation mode with shown labels."""
+    labels = LABELS[mode]
+    level2 = pd.read_csv(DASH / key / "level2.csv.gz")
+    errors = pd.read_csv(DASH / key / ERRORS[mode])
+    return tuple(df[df.variant.isin(labels)].assign(label=lambda x: x.variant.map(labels)) for df in (level2, errors))
 
 
 def background_url(key: str, source: str) -> str | None:
@@ -139,8 +152,8 @@ def zone_summary_table(w: pd.DataFrame, arms: list[dict]) -> pd.DataFrame:
     arm_ids = list(range(len(arms)))
     rows = []
     for label, col in VALUES.items():
-        for variant, name in [(MAIN, "predicted"), ("reference", "actual")]:
-            v = w[w.variant == variant].set_index("arm")[col]
+        for shown, name in [(MAIN, "predicted"), ("actual", "actual")]:
+            v = w[w.label == shown].set_index("arm")[col]
             rows.append(pd.Series(
                 {a: ("–" if pd.isna(v.loc[a] if a in v.index else np.nan) else f"{v.loc[a]:.0f}") for a in arm_ids},
                 name=f"{label.split(' [')[0]} {name} [{label.split(' [')[1]}",
@@ -259,9 +272,13 @@ st.sidebar.title("Traffic flow prediction")
 key = st.sidebar.selectbox("Recording", list(infos), format_func=lambda k: f"{infos[k]['dataset']} · recording {infos[k]['recording']}")
 info = infos[key]
 labels = zone_labels(info["arms"])
-tracks, samples, paths, level2, level1, errors = load(key)
+tracks, samples, paths, level1 = load(key)
 available = [m for m in ["GRU", "LSTM", "CA", "CV"] if m in paths]
 models = st.sidebar.multiselect("Predicted paths on the map", available, default=["GRU"])
+mode = MODES[st.sidebar.radio("Traffic variables of", list(MODES), help="Vehicles that appear only after t0 cannot be predicted from "
+                              "a path; with all vehicles a fixed rule estimates them (inflow). To rate the trajectory model alone, "
+                              "compare only the vehicles visible at t0.")]
+level2, errors = traffic(key, mode)
 st.sidebar.caption(f"{info['vehicles']} vehicles, {info['duration_s'] / 60:.1f} min, {len(info['arms'])} zones.")
 if info["dataset"] in ("exiD", "uniD", "CVUTD"):
     st.sidebar.info("Transfer: model trained on another dataset, applied without retraining.")
@@ -290,8 +307,8 @@ with tab_ts:
     hz = c2.select_slider("Horizon h [s]", options=info["horizons_s"], value=5, key="ts_h")
     value = c3.selectbox("Traffic variable", list(VALUES))
     smooth = c4.checkbox("Smooth (30 s)", True, help="Moving average; shows the level but hides that the naive guess comes h seconds late.")
-    shown = st.multiselect("Lines", [LABEL[v] for v in LABEL if v in set(level2.variant)],
-                           default=["actual", "prediction GRU", "naive: last h s repeated"])
+    lines_available = [l for l in ORDER if l in set(level2.label)]
+    shown = st.multiselect("Lines", lines_available, default=[l for l in ["actual", MAIN, "naive: last h s repeated"] if l in lines_available])
     g = level2[(level2.arm == arm) & (level2.horizon_s == hz) & level2.label.isin(shown)].sort_values("t0_s")
     if smooth:
         g = g.assign(**{VALUES[value]: g.groupby("label")[VALUES[value]].transform(lambda s: s.rolling(30, min_periods=1, center=True).mean())})
@@ -307,7 +324,9 @@ with tab_err:
     c1.plotly_chart(px.line(errors, x="horizon_s", y=MAE[value_e], color="label", markers=True, color_discrete_map=COLORS,
                             labels={"horizon_s": "horizon h [s]", MAE[value_e]: f"mean error, {value_e}", "label": ""},
                             title=f"Level 2: error of the predicted {value_e.split(' [')[0]}"), width="stretch")
-    c1.caption("If the green line is below the blue one, the prediction beats the naive guess.")
+    c1.caption("If the green line is below the blue one, the prediction beats the naive guess." if mode == "all" else
+               "Prediction alone against the actual values of the same vehicles. The naive guess is missing: it repeats what all "
+               "vehicles did and cannot be limited to the vehicles visible at t0.")
     c2.plotly_chart(px.line(level1, x="horizon_s", y="FDE_m", color="model", markers=True, log_y=True, color_discrete_map=COLORS,
                             labels={"horizon_s": "horizon h [s]", "FDE_m": "distance after h seconds [m]", "model": ""},
                             title="Level 1: position error of single vehicles (FDE)"), width="stretch")
@@ -344,13 +363,13 @@ def zone_panel(col, name, w, h):
     rows = w.set_index("label")
     for label, c in VALUES.items():
         true = rows[c].get("actual", np.nan)
-        pred = rows[c].get(LABEL[MAIN], np.nan)
+        pred = rows[c].get(MAIN, np.nan)
         if pd.isna(pred):
             col.metric(f"{label} (GRU)", "–")
         else:
             col.metric(f"{label} (GRU)", f"{pred:.0f}", f"{pred - true:+.0f} vs. actual {true:.0f}" if pd.notna(true) else None,
                        delta_color="off")
-    table = rows.loc[[l for l in LABEL.values() if l in rows.index], list(VALUES.values())]
+    table = rows.loc[[l for l in ORDER if l in rows.index], list(VALUES.values())]
     table.columns = [c.split(" [")[0] for c in VALUES]
     col.dataframe(table.round(0), width="stretch")
     col.caption("Click a yellow dot on the map to choose another zone (the time series tab follows the choice), or a vehicle.")
