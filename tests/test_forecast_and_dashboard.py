@@ -377,7 +377,7 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
 
         tracks = []
         tid = 1
-        # Frequent newly appearing vehicles before t0_check so BOTH median and mean historical inflow
+        # Frequent newly appearing vehicles before t0_check so the historical inflow
         # AND naive persistence are strictly positive at t0_check across all horizons.
         for start_s in range(1, t0_check):
             tracks.append(self._make_inbound_track(
@@ -429,7 +429,7 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
         torch.manual_seed(43)
         lstm = RNNPredictor("lstm").eval()
 
-        def run_pipeline(pts: pd.DataFrame, stat: str):
+        def run_pipeline(pts: pd.DataFrame):
             meta, hist, fut = make_samples(pts)
             preds = {
                 "CV": predict_cv(hist),
@@ -437,72 +437,70 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
                 "GRU": predict_rnn(gru, hist, meta),
                 "LSTM": predict_rnn(lstm, hist, meta),
             }
-            l2 = level2(meta, hist, fut, preds, pts, arms_of, {0: duration}, stat=stat)
+            l2 = level2(meta, hist, fut, preds, pts, arms_of, {0: duration})
             return meta, hist, preds, l2
 
-        for stat in ("median", "mean"):
-            with self.subTest(inflow_stat=stat):
-                m_a, h_a, p_a, l2_a = run_pipeline(pts_base, stat)
-                m_b, h_b, p_b, l2_b = run_pipeline(pts_pert, stat)
+        m_a, h_a, p_a, l2_a = run_pipeline(pts_base)
+        m_b, h_b, p_b, l2_b = run_pipeline(pts_pert)
 
-                # 1. Inputs at t0_check must be identical
-                idx_a = (m_a["t0_s"] == t0_check).to_numpy()
-                idx_b = (m_b["t0_s"] == t0_check).to_numpy()
-                self.assertGreater(int(idx_a.sum()), 0)
-                pd.testing.assert_frame_equal(
-                    m_a.loc[idx_a, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
-                    m_b.loc[idx_b, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+        # 1. Inputs at t0_check must be identical
+        idx_a = (m_a["t0_s"] == t0_check).to_numpy()
+        idx_b = (m_b["t0_s"] == t0_check).to_numpy()
+        self.assertGreater(int(idx_a.sum()), 0)
+        pd.testing.assert_frame_equal(
+            m_a.loc[idx_a, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+            m_b.loc[idx_b, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+        )
+        np.testing.assert_array_equal(h_a[idx_a], h_b[idx_b])
+
+        # 2. Trajectory predictions at t0_check must be identical for every model
+        for name in ("CV", "CA", "GRU", "LSTM"):
+            np.testing.assert_array_equal(p_a[name][idx_a], p_b[name][idx_b])
+
+        # 3. Non-triviality check: scored reference at t0_check MUST differ at every horizon
+        cut_a = l2_a[l2_a["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
+        cut_b = l2_b[l2_b["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
+        ref_a = cut_a[cut_a["variant"] == "reference"].reset_index(drop=True)
+        ref_b = cut_b[cut_b["variant"] == "reference"].reset_index(drop=True)
+        for h in self.ns["HORIZONS_S"]:
+            ra = ref_a[ref_a["horizon_s"] == h]
+            rb = ref_b[ref_b["horizon_s"] == h]
+            self.assertGreater(float((ra["density_veh_km"] - rb["density_veh_km"]).abs().sum()), 0.0,
+                               f"Reference density did not change at horizon {h} s")
+            self.assertGreater(float((ra["flow_veh_h"] - rb["flow_veh_h"]).abs().sum()), 0.0,
+                               f"Reference flow did not change at horizon {h} s")
+
+        # 4. Non-triviality check: persistence and inflow are strictly positive at EVERY horizon (not 0 == 0)
+        naive_a = cut_a[cut_a["variant"] == "naive"]
+        gru_only = cut_a[cut_a["variant"] == "GRU"].set_index(["horizon_s", "arm"])
+        gru_plus = cut_a[cut_a["variant"] == "GRU+inflow"].set_index(["horizon_s", "arm"])
+        for h in self.ns["HORIZONS_S"]:
+            nh = naive_a[naive_a["horizon_s"] == h]
+            self.assertGreater(float(nh["density_veh_km"].sum()), 0.0,
+                               f"Persistence density must be positive at horizon {h} s")
+            self.assertGreater(float(nh["flow_veh_h"].sum()), 0.0,
+                               f"Persistence flow must be positive at horizon {h} s")
+            inflow_dens_h = float((gru_plus.loc[h, "density_veh_km"] - gru_only.loc[h, "density_veh_km"]).sum())
+            inflow_flow_h = float((gru_plus.loc[h, "flow_veh_h"] - gru_only.loc[h, "flow_veh_h"]).sum())
+            self.assertGreater(inflow_dens_h, 0.0,
+                               f"Inflow density must be positive at horizon {h} s")
+            self.assertGreater(inflow_flow_h, 0.0,
+                               f"Inflow flow must be positive at horizon {h} s")
+
+        # 5. All forecast variants and persistence at t0_check must be unchanged
+        causal_variants = [
+            "naive", "CV", "CA", "GRU", "LSTM",
+            "CV+inflow", "CA+inflow", "GRU+inflow", "LSTM+inflow",
+        ]
+        for variant in causal_variants:
+            va = cut_a[cut_a["variant"] == variant].reset_index(drop=True)
+            vb = cut_b[cut_b["variant"] == variant].reset_index(drop=True)
+            for col in ("flow_veh_h", "density_veh_km", "speed_kmh"):
+                np.testing.assert_array_equal(
+                    va[col].to_numpy(),
+                    vb[col].to_numpy(),
+                    err_msg=f"{variant} changed in {col} after post-cutoff perturbation",
                 )
-                np.testing.assert_array_equal(h_a[idx_a], h_b[idx_b])
-
-                # 2. Trajectory predictions at t0_check must be identical for every model
-                for name in ("CV", "CA", "GRU", "LSTM"):
-                    np.testing.assert_array_equal(p_a[name][idx_a], p_b[name][idx_b])
-
-                # 3. Non-triviality check: scored reference at t0_check MUST differ at every horizon
-                cut_a = l2_a[l2_a["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
-                cut_b = l2_b[l2_b["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
-                ref_a = cut_a[cut_a["variant"] == "reference"].reset_index(drop=True)
-                ref_b = cut_b[cut_b["variant"] == "reference"].reset_index(drop=True)
-                for h in self.ns["HORIZONS_S"]:
-                    ra = ref_a[ref_a["horizon_s"] == h]
-                    rb = ref_b[ref_b["horizon_s"] == h]
-                    self.assertGreater(float((ra["density_veh_km"] - rb["density_veh_km"]).abs().sum()), 0.0,
-                                       f"Reference density did not change at horizon {h} s")
-                    self.assertGreater(float((ra["flow_veh_h"] - rb["flow_veh_h"]).abs().sum()), 0.0,
-                                       f"Reference flow did not change at horizon {h} s")
-
-                # 4. Non-triviality check: persistence and inflow are strictly positive at EVERY horizon (not 0 == 0)
-                naive_a = cut_a[cut_a["variant"] == "naive"]
-                gru_only = cut_a[cut_a["variant"] == "GRU"].set_index(["horizon_s", "arm"])
-                gru_plus = cut_a[cut_a["variant"] == "GRU+inflow"].set_index(["horizon_s", "arm"])
-                for h in self.ns["HORIZONS_S"]:
-                    nh = naive_a[naive_a["horizon_s"] == h]
-                    self.assertGreater(float(nh["density_veh_km"].sum()), 0.0,
-                                       f"Persistence density must be positive at horizon {h} s ({stat})")
-                    self.assertGreater(float(nh["flow_veh_h"].sum()), 0.0,
-                                       f"Persistence flow must be positive at horizon {h} s ({stat})")
-                    inflow_dens_h = float((gru_plus.loc[h, "density_veh_km"] - gru_only.loc[h, "density_veh_km"]).sum())
-                    inflow_flow_h = float((gru_plus.loc[h, "flow_veh_h"] - gru_only.loc[h, "flow_veh_h"]).sum())
-                    self.assertGreater(inflow_dens_h, 0.0,
-                                       f"Inflow density ({stat}) must be positive at horizon {h} s")
-                    self.assertGreater(inflow_flow_h, 0.0,
-                                       f"Inflow flow ({stat}) must be positive at horizon {h} s")
-
-                # 5. All forecast variants and persistence at t0_check must be unchanged
-                causal_variants = [
-                    "naive", "CV", "CA", "GRU", "LSTM",
-                    "CV+inflow", "CA+inflow", "GRU+inflow", "LSTM+inflow",
-                ]
-                for variant in causal_variants:
-                    va = cut_a[cut_a["variant"] == variant].reset_index(drop=True)
-                    vb = cut_b[cut_b["variant"] == variant].reset_index(drop=True)
-                    for col in ("flow_veh_h", "density_veh_km", "speed_kmh"):
-                        np.testing.assert_array_equal(
-                            va[col].to_numpy(),
-                            vb[col].to_numpy(),
-                            err_msg=f"{variant} ({stat}) changed in {col} after post-cutoff perturbation",
-                        )
 
 
 if __name__ == "__main__":
