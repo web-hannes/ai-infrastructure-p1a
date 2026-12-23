@@ -73,9 +73,15 @@ function step(dir) {
   if (target != null) set({ t: target, playing: false });
 }
 
+let shownPlaying = null;
 function renderPlayer() {
-  $("#play").innerHTML = icon(state.playing ? "pause" : "play", 18);
-  $("#play").setAttribute("aria-label", state.playing ? "Pause" : "Play");
+  // replace the icon only when the state changes: renewing it every frame swallowed clicks whose press and release
+  // fell on different frames (the pressed element was gone)
+  if (shownPlaying !== state.playing) {
+    shownPlaying = state.playing;
+    $("#play").innerHTML = icon(state.playing ? "pause" : "play", 18);
+    $("#play").setAttribute("aria-label", state.playing ? "Pause" : "Play");
+  }
   const f = data.tMax ? state.t / data.tMax : 0;
   $("#timeline-fill").style.width = `${100 * f}%`;
   $("#timeline-thumb").style.left = `${100 * f}%`;

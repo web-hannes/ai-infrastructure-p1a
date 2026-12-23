@@ -7,7 +7,8 @@ import { el, icon, fmt, signed, segmented, VALUES, COLORS, NAMES, VARIANTS, CLAS
 const HISTORY_S = 60;                    // the small charts show the last 60 s up to t0, t0 at the right edge
 
 const head = (glyph, title, sub, onClose) => el("div", { class: "panel-head" },
-  el("div", {}, el("div", { class: "eyebrow" }, `[${glyph}] ${title.kicker}`), el("h2", {}, title.name), el("div", { class: "sub" }, sub)),
+  el("div", {}, el("div", { class: "panel-title" }, el("span", { class: "eyebrow" }, `[${glyph}] ${title.kicker}`), el("h2", {}, title.name)),
+    el("div", { class: "sub" }, sub)),
   onClose ? el("button", { class: "icon-btn", title: "Back to the zone", "aria-label": "Close", onclick: onClose, html: icon("close") }) : null);
 
 export function zonePanel(root, data) {
