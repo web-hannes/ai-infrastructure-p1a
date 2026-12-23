@@ -190,6 +190,7 @@ main { padding: 20px 24px; max-width: 1680px; margin: 0 auto; }
 .panel-section { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .panel-section .eyebrow { margin-bottom: 8px; }
 .side > .hint { padding: 0 16px 16px; }
+.panel-models { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 16px; }
 
 .facts { display: grid; grid-template-columns: auto 1fr; margin: 0; border-bottom: 1px solid var(--line); }
 .facts dt, .facts dd { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); }

@@ -2,7 +2,7 @@
 // and the table of all zones below the map.
 import { state, set, wape } from "./store.js";
 import { barLine } from "./charts.js";
-import { el, icon, fmt, signed, VALUES, COLORS, NAMES, VARIANTS, CLASS_NAMES } from "./util.js";
+import { el, icon, fmt, signed, segmented, VALUES, COLORS, NAMES, VARIANTS, CLASS_NAMES } from "./util.js";
 
 const HISTORY_S = 60;                    // the small charts show the last 60 s up to t0, t0 at the right edge
 
@@ -45,6 +45,10 @@ export function zonePanel(root, data) {
 
   root.replaceChildren(
     head("■", { kicker: "ZONE", name: arm.label }, `next ${h} s from t0 = ${t0} s`),
+    // which model the numbers and bars below show (shared with the time series page)
+    el("div", { class: "panel-section panel-models" }, el("span", { class: "control-label" }, "Bars"),
+      segmented(names.filter((n) => n !== "actual").map((m) => [m, `<i class="sw" style="background:${COLORS[m]}"></i>${NAMES[m]}`]),
+        barModel, (v) => set({ barModel: v }), { small: true, label: "Model shown in the bars" })),
     ...blocks.map((b) => b.block),
     el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, "[◇] ALL MODELS AT t0"), table),
     el("p", { class: "hint" }, "Click a zone or a vehicle on the map. Bars = prediction, black line = actual, over the last 60 s."));
