@@ -124,6 +124,17 @@ export class SceneData {
     return this.level2.data[variant]?.[h]?.[arm]?.[value] ?? null;
   }
 
+  // Inflow (vehicles not yet visible at t0) of density or flow, derived from the exported variants, so it follows any
+  // change of the estimate in the notebook: estimate = GRU+inflow − GRU (the same for every model), actual = all
+  // vehicles − those visible at t0. Speed is not a sum over vehicles and has no inflow part.
+  inflow(h, arm, value) {
+    const diff = (a, b) => (a && b ? a.map((v, i) => (v == null || b[i] == null ? null : +(v - b[i]).toFixed(1))) : null);
+    return {
+      estimate: diff(this.values("all", "GRU", h, arm, value), this.values("visible", "GRU", h, arm, value)),
+      actual: diff(this.values("all", "actual", h, arm, value), this.values("visible", "actual", h, arm, value)),
+    };
+  }
+
   valueAt(mode, name, h, arm, value, t0) {
     const v = this.values(mode, name, h, arm, value), i = this.l2Index.get(t0);
     return v && i != null ? v[i] : null;

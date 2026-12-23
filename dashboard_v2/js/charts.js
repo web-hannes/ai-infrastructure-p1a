@@ -45,19 +45,19 @@ export function barLine(container, opts) {
   const f = frame(container, height);
   if (compact) { f.x0 = 30; f.y0 = height - 18; }
   const all = [...bars, ...line, ...(naive ?? [])].filter((v) => v != null);
-  const yMax = Math.max(1, ...all) * 1.08;
+  const yMax = Math.max(1, ...all) * 1.08, yMin = Math.min(0, ...all) * 1.08;   // below 0 only where a value is negative
   const x = linear([d0 - 0.5, d1 + 0.5], [f.x0, f.x1]);
-  const y = linear([0, yMax], [f.y0, f.y1]);
-  yAxis(f, y, niceTicks(0, yMax, compact ? 2 : 4));
+  const y = linear([yMin, yMax], [f.y0, f.y1]), base = y(0);
+  yAxis(f, y, niceTicks(yMin, yMax, compact ? 2 : 4));
 
   // bars as one path; below ~2 px per bar they touch and read as an area
   const bw = (f.x1 - f.x0) / (d1 - d0 + 1), gap = bw > 4 ? Math.min(2, bw * 0.25) : 0;
   let d = "";
   t0s.forEach((t, i) => {
     const v = bars[i];
-    if (v == null || v <= 0) return;
+    if (v == null || v === 0) return;
     const px = x(t) - bw / 2 + gap / 2, py = y(v);
-    d += `M${px.toFixed(1)},${f.y0}V${py.toFixed(1)}h${(bw - gap).toFixed(2)}V${f.y0}z`;
+    d += `M${px.toFixed(1)},${base.toFixed(1)}V${py.toFixed(1)}h${(bw - gap).toFixed(2)}V${base.toFixed(1)}z`;
   });
   f.root.append(svg("path", { d, fill: color, opacity: 0.85 }));
 
@@ -73,7 +73,7 @@ export function barLine(container, opts) {
   if (naive) f.root.append(svg("path", { d: linePath(naive), fill: "none", stroke: "#8f8f8f", "stroke-width": 1.5, "stroke-dasharray": "3 3" }));
   f.root.append(svg("path", { d: linePath(line), fill: "none", stroke: "#ffffff", "stroke-width": compact ? 4.5 : 6, "stroke-linejoin": "round" }));
   f.root.append(svg("path", { d: linePath(line), fill: "none", stroke: INK, "stroke-width": compact ? 2.5 : 3.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-  f.root.append(svg("line", { x1: f.x0, x2: f.x1, y1: f.y0, y2: f.y0, class: "axis" }));
+  f.root.append(svg("line", { x1: f.x0, x2: f.x1, y1: base, y2: base, class: "axis" }));
 
   // x ticks in seconds
   const step = niceTicks(0, d1 - d0, compact ? 3 : 6)[1] || 1;

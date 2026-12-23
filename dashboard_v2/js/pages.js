@@ -2,9 +2,10 @@
 // with noisy input).
 import { state, set, wape } from "./store.js";
 import { barLine, lineChart, legend } from "./charts.js";
-import { el, segmented, fmt, smooth, VALUES, COLORS, DASHES, NAMES, VARIANTS, MODELS } from "./util.js";
+import { el, segmented, fmt, signed, smooth, VALUES, COLORS, DASHES, NAMES, VARIANTS, MODELS } from "./util.js";
 
 const SMOOTH_S = 30;
+const INFLOW_COLOR = "#6a7282";          // not a model: neutral grey
 const WINDOW_S = 60;                     // bars of the last 60 s up to t0; t0 at the right edge, so the bars move left while playing
 
 const control = (label, node) => el("div", { class: "control" }, el("span", { class: "control-label" }, label), node);
@@ -34,8 +35,9 @@ export function seriesChart(root, data) {
   const cut = (v) => v && v.slice(lo, hi);
 
   const title = `${VALUES[tsValue].label} in zone ${data.scene.arms[zone].label}`;
-  const chart = el("div", { class: "chart-box" });
-  const overview = el("div", { class: "overview" });
+  // containers keep the chart height while it is redrawn, so the page does not get shorter and scroll back up
+  const chart = el("div", { class: "chart-box", style: "min-height:340px" });
+  const overview = el("div", { class: "overview", style: "min-height:44px" });
   root.replaceChildren(
     el("div", { class: "card-head" },
       el("div", {}, el("div", { class: "eyebrow" }, `[■] TIME SERIES · NEXT ${h} s`), el("h2", {}, title, el("span", { class: "unit" }, ` ${unit}`))),
@@ -50,6 +52,39 @@ export function seriesChart(root, data) {
   barLine(chart, { t0s: all.slice(lo, hi), bars: cut(bars), line: cut(actual), naive: cut(naive), color: COLORS[barModel], name: NAMES[barModel],
     marker: t0, height: 340, unit, domain: [t0 - WINDOW_S + 1, t0], onPick: (t) => set({ t, playing: false }) });
   overviewStrip(overview, all, actual, lo, hi, t0);
+}
+
+export function inflowChart(root, data) {
+  const { h, zone, tsValue, tsSmooth, t0 } = state;
+  const head = el("div", { class: "eyebrow" }, `[◐] INFLOW ESTIMATE · NEXT ${h} s`);
+  if (tsValue === "speed") {
+    root.replaceChildren(head, el("p", { class: "empty" }, "Inflow is estimated for density and flow only; speed is an average, not a sum over vehicles."));
+    return;
+  }
+  const all = data.level2.t0_s, unit = VALUES[tsValue].unit;
+  let { estimate, actual } = data.inflow(h, zone, tsValue);
+  if (!estimate || !actual) { root.replaceChildren(head, el("p", { class: "empty" }, "No values for this zone.")); return; }
+  const i = data.l2Index.get(t0) ?? 0;
+  const soFar = wape(estimate, actual, i), total = wape(estimate, actual, all.length - 1);
+  const both = estimate.map((v, k) => (v == null || actual[k] == null ? null : v - actual[k])).filter((v) => v != null);
+  const bias = both.length ? both.reduce((a, b) => a + b, 0) / both.length : null;
+  if (tsSmooth) [estimate, actual] = [estimate, actual].map((v) => smooth(v, SMOOTH_S));
+  const lo = Math.max(0, i - WINDOW_S + 1), hi = i + 1;
+  const chart = el("div", { class: "chart-box", style: "min-height:220px" });
+  root.replaceChildren(
+    el("div", { class: "card-head" },
+      el("div", {}, head, el("h2", {}, `Vehicles not yet visible at t0, zone ${data.scene.arms[zone].label}`, el("span", { class: "unit" }, ` ${unit}`))),
+      el("div", { class: "kpis" },
+        el("div", { class: "kpi" }, el("span", {}, "error up to t0"), el("b", {}, soFar == null ? "–" : `${fmt(soFar)} %`)),
+        el("div", { class: "kpi" }, el("span", {}, "whole recording"), el("b", {}, total == null ? "–" : `${fmt(total)} %`)),
+        el("div", { class: "kpi", title: "Mean of estimate − actual over the whole recording; below 0 = estimate too low" },
+          el("span", {}, "bias"), el("b", {}, bias == null ? "–" : signed(bias, Math.abs(bias) < 10 ? 1 : 0))))),
+    legend([{ name: "actual inflow", color: COLORS.actual, strong: true }, { name: "estimate (notebook rule)", color: INFLOW_COLOR }]),
+    chart,
+    el("p", { class: "hint" }, "What vehicles that appear only after t0 add to the window t0 … t0 + h. Bars = the notebook's estimate (\"+inflow\" minus the "
+      + "prediction alone), black line = what they actually added (all vehicles minus those visible at t0). Changes with the estimate in the notebook."));
+  barLine(chart, { t0s: all.slice(lo, hi), bars: estimate.slice(lo, hi), line: actual.slice(lo, hi), color: INFLOW_COLOR, name: "estimate",
+    marker: t0, height: 220, unit, domain: [t0 - WINDOW_S + 1, t0], onPick: (t) => set({ t, playing: false }) });
 }
 
 // whole recording as a small line with the shown window; click or drag to move t0
@@ -88,7 +123,8 @@ export function accuracyPage(root, data, sensitivity) {
     values: sc.level1.filter((r) => r.model === m).map((r) => [r.horizon_s, r.FDE_m]),
   }));
 
-  const c1 = el("div", { class: "chart-box" }), c2 = el("div", { class: "chart-box" });
+  const box = (h) => el("div", { class: "chart-box", style: `min-height:${h}px` });
+  const c1 = box(280), c2 = box(280);
   const sections = [
     el("div", { class: "section-head" },
       el("div", {}, el("div", { class: "eyebrow" }, "[▲] ACCURACY"), el("h1", {}, "How good is the prediction?"),
@@ -119,7 +155,7 @@ export function accuracyPage(root, data, sensitivity) {
       values: rows.filter((r) => r.model === m).map((r) => [r.sigma_m, r[col]]),
     }));
     const s1 = series("FDE [m]", true), s2 = series("density MAE [veh/km]", false);
-    const c3 = el("div", { class: "chart-box" }), c4 = el("div", { class: "chart-box" });
+    const c3 = box(260), c4 = box(260);
     sections.push(
       el("div", { class: "section-head" },
         el("div", {}, el("div", { class: "eyebrow" }, "[◐] WORSE INPUT DATA"), el("h1", {}, "What if the positions are noisy?"),
