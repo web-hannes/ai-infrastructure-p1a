@@ -77,7 +77,7 @@ def load_notebook_namespace() -> tuple[dict, dict]:
         keep_assigns={
             "RANDOM_STATE", "VEHICLE_CLASSES", "CLASS_MAP", "RATE_HZ", "DT",
             "HIST_STEPS", "FUT_STEPS", "HORIZONS_S", "SPLIT",
-            "INFLOW_LOOKBACK_S", "WARMUP_S", "ARMS", "OTHER_ARMS",
+            "INFLOW_LOOKBACK_S", "INFLOW_ERROR_WINDOW_S", "WARMUP_S", "ARMS", "OTHER_ARMS",
         },
     )
     # Sample builder
@@ -95,7 +95,7 @@ def load_notebook_namespace() -> tuple[dict, dict]:
         f"inD_prediction_notebook.ipynb#cell{level2_idx}",
         ns,
         keep_funcs={
-            "inside_zone", "path_heading", "reference_sums", "seen_sums",
+            "inside_zone", "path_heading", "reference_sums", "seen_sums", "inflow_estimate",
             "to_variables", "level2_recording", "level2", "mae",
         },
     )
@@ -386,6 +386,42 @@ class TestDashboardWape(unittest.TestCase):
         # windows 15 and 16 count (|30-40| + |5-0|) / (40 + 0); 17 has no prediction, 18 no actual value
         self.assertAlmostEqual(ns["wape"](history, "speed_kmh"), 100 * 15 / 40)
         self.assertTrue(np.isnan(ns["wape"](history[history.t0_s == 16], "speed_kmh")))   # actual sum 0
+
+
+class TestInflowEstimate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        _, cls.ns = load_notebook_namespace()
+
+    def brute_force(self, gap, h, t0s):
+        L, W = self.ns["INFLOW_LOOKBACK_S"], self.ns["INFLOW_ERROR_WINDOW_S"]
+        mean = lambda a, s: gap[a, max(s - L, 0):s - h + 1].mean()
+        last = lambda a, s: gap[a, s - h]
+        out = np.zeros((len(gap), len(t0s)))
+        for a in range(len(gap)):
+            for j, t0 in enumerate(t0s):
+                past = [s for s in range(max(t0 - h - W + 1, 0), t0 - h + 1) if s - h >= 0]   # windows finished by t0, rules defined
+                e_mean = np.mean([abs(mean(a, s) - gap[a, s]) for s in past]) if past else 0.0
+                e_last = np.mean([abs(last(a, s) - gap[a, s]) for s in past]) if past else 0.0
+                w = e_mean / (e_mean + e_last) if e_mean + e_last > 0 else 0.0
+                out[a, j] = w * last(a, t0) + (1 - w) * mean(a, t0)
+        return out
+
+    def test_matches_brute_force_and_uses_only_finished_windows(self) -> None:
+        rng = np.random.default_rng(0)
+        gap = rng.poisson(0.7, (2, 400)).astype(float)
+        gap[1, 200:] += 3.0                                              # a queue: the last window predicts better
+        for h in (1, 5, 15):
+            t0s = np.arange(15, 400 - h)
+            got = self.ns["inflow_estimate"](gap, h, t0s)
+            np.testing.assert_allclose(got, self.brute_force(gap, h, t0s), atol=1e-9)
+            changed = gap.copy(); changed[:, 300 - h + 1:] = 99.0        # windows not finished at t0 = 300 must not matter
+            j = int(np.flatnonzero(t0s == 300)[0])
+            np.testing.assert_allclose(self.ns["inflow_estimate"](changed, h, t0s)[:, j], got[:, j])
+
+    def test_steady_arrivals_give_the_mean(self) -> None:
+        gap = np.full((1, 200), 2.0)
+        np.testing.assert_allclose(self.ns["inflow_estimate"](gap, 5, np.arange(15, 190)), 2.0)
 
 
 class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
