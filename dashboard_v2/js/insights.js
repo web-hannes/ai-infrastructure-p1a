@@ -7,7 +7,7 @@ import { el, svg, segmented, fmt, COLORS, MODELS } from "./util.js";
 const ANGLE_BIN = 10;                               // degrees: bundles by direction of the end point …
 const DIST_EDGES = [1, 5, 10, 20, 35, 60, 100];     // … and its distance [m]; below 1 m = standing
 const TURN_DEG = 20;                                // end point more than 20° to the side = turn
-const MAX_WIDTH = 14, MIN_WIDTH = 0.75;            // px, the most frequent bundle and a single path
+const MAX_WIDTH = 8, MIN_WIDTH = 0.5;              // px, the most frequent bundle and a single path
 const MIN_MOVE_M = 0.3;                            // below this the last 0.4 s give no reliable direction
 const cache = new Map();
 
@@ -63,7 +63,7 @@ function bundle(paths) {
 }
 
 function fan(container, name, results, maxCount) {
-  const width = Math.max(container.clientWidth, 300), height = Math.max(380, Math.min(640, Math.round(width * 0.45)));
+  const width = Math.max(container.clientWidth, 300), height = Math.max(260, Math.min(420, Math.round(width * 0.3)));
   const ox = 28, oy = height / 2;
   // the actual paths fill the graph (same scale for every model); predictions that go further are cut off
   let ahead = 10, side = 5;
