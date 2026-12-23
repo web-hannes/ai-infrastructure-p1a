@@ -245,6 +245,10 @@ table.data th.click.on { color: var(--paper); background: var(--ink); }
 .kpi b { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .overview { margin-top: 8px; cursor: pointer; touch-action: none; }
 
+/* ---- insights ---- */
+.fan { overflow: hidden; }
+.fan .ring { fill: none; stroke: var(--line); stroke-dasharray: 2 3; }
+
 /* ---- player dock ---- */
 .dock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;

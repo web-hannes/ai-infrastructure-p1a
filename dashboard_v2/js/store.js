@@ -8,7 +8,7 @@ export const state = {
   t: 0, t0: 0, h: 5, zone: 0, vehicle: null,
   playing: false, speed: 1,
   mapModels: ["GRU"], barModel: "GRU",
-  tsValue: "density", tsSmooth: false, accValue: "density", sensH: 5,
+  insModel: "GRU", tsValue: "density", tsSmooth: false, accValue: "density", sensH: 5,
 };
 
 export function subscribe(fn) { listeners.push(fn); }

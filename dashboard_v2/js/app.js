@@ -3,6 +3,7 @@ import { state, set, subscribe, loadScene } from "./store.js";
 import { MapView } from "./map.js";
 import { zonePanel, vehiclePanel, zoneTable } from "./panels.js";
 import { seriesControls, seriesChart, inflowChart, accuracyPage } from "./pages.js";
+import { insightsPage } from "./insights.js";
 import { $, $$, el, icon, segmented, clock, COLORS, MODELS } from "./util.js";
 
 const SPEEDS = [[0.5, "½×"], [1, "1×"], [2, "2×"], [4, "4×"], [8, "8×"]];
@@ -132,11 +133,13 @@ function renderSide() {
 function renderPage() {
   $$(".nav-link").forEach((a) => a.classList.toggle("on", a.dataset.page === state.page));
   $$(".page").forEach((p) => (p.hidden = p.id !== `page-${state.page}`));
-  $("#dock").hidden = state.page === "accuracy";
-  document.body.classList.toggle("has-dock", state.page !== "accuracy");
+  const dock = state.page === "map" || state.page === "series";       // the player only matters where time moves
+  $("#dock").hidden = !dock;
+  document.body.classList.toggle("has-dock", dock);
   if (state.page === "map") { renderSide(); zoneTable($("#zone-table"), data); map.resize(); }
   if (state.page === "series") { seriesControls($("#series-controls"), data); seriesChart($("#series-chart"), data); inflowChart($("#inflow-chart"), data); }
   if (state.page === "accuracy") accuracyPage($("#page-accuracy"), data, index.sensitivity);
+  if (state.page === "insights") insightsPage($("#page-insights"), data);
 }
 
 subscribe((changed) => {
@@ -154,6 +157,7 @@ subscribe((changed) => {
     if (has("t0", "h", "zone", "tsValue", "tsSmooth")) inflowChart($("#inflow-chart"), data);
   }
   if (state.page === "accuracy" && has("accValue", "sensH")) accuracyPage($("#page-accuracy"), data, index.sensitivity);
+  if (state.page === "insights" && has("h", "insModel")) insightsPage($("#page-insights"), data);
   if (has("h")) $("#horizon .seg").set(state.h);
 });
 
