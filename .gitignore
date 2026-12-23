@@ -8,3 +8,5 @@
 /dashboard/static/*
 !/dashboard/static/.gitkeep
 __pycache__/
+
+/dashboard_v2/data/

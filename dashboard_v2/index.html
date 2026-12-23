@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traffic Flow Prediction</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body class="loading has-dock">
+  <header class="nav">
+    <a class="brand" href="#" aria-label="Traffic flow prediction">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span class="brand-name">Traffic Flow</span><span class="brand-sub">/ prediction</span>
+    </a>
+    <nav class="nav-links">
+      <a class="nav-link on" href="#" data-page="map" data-icon="map">Map</a>
+      <a class="nav-link" href="#" data-page="series" data-icon="series">Time series</a>
+      <a class="nav-link" href="#" data-page="accuracy" data-icon="target">Accuracy</a>
+    </nav>
+    <div class="nav-tools">
+      <label class="select" title="Recording">
+        <select id="recording" aria-label="Recording"></select>
+      </label>
+      <div id="mode" title="Traffic variables of"></div>
+      <button id="help" class="icon-btn" aria-label="How it works"></button>
+    </div>
+  </header>
+  <div id="notice" class="notice"></div>
+
+  <main>
+    <section id="page-map" class="page">
+      <div class="map-layout">
+        <div class="card map-card">
+          <div class="card-head slim">
+            <div class="eyebrow">[■] MAP <span id="map-title" class="muted"></span></div>
+            <div class="chips" id="map-models" aria-label="Predicted paths on the map"></div>
+          </div>
+          <div class="map-wrap" id="map-wrap">
+            <canvas id="map"></canvas>
+            <div class="map-tip" hidden></div>
+            <div class="map-tools">
+              <button id="zoom-in" class="icon-btn" aria-label="Zoom in"></button>
+              <button id="zoom-out" class="icon-btn" aria-label="Zoom out"></button>
+              <button id="zoom-fit" class="icon-btn" aria-label="Fit"></button>
+            </div>
+            <div class="map-legend">
+              <span><i class="lg-car"></i>car</span>
+              <span><i class="lg-truck"></i>truck / bus</span>
+              <span><i class="lg-brief"></i>too brief to predict</span>
+              <span><i class="lg-line"></i>observed 2 s</span>
+              <span><i class="lg-actual"></i>actual</span>
+              <span><i class="lg-pred"></i>predicted</span>
+            </div>
+          </div>
+        </div>
+        <aside class="card side" id="side"></aside>
+      </div>
+      <div class="card" id="zone-table"></div>
+    </section>
+
+    <section id="page-series" class="page" hidden>
+      <div class="controls" id="series-controls"></div>
+      <div class="card" id="series-chart"></div>
+    </section>
+
+    <section id="page-accuracy" class="page" hidden></section>
+  </main>
+
+  <footer class="dock" id="dock">
+    <div class="player">
+      <div class="transport">
+        <button id="prev" class="icon-btn" aria-label="Previous second" title="Previous second (←)"></button>
+        <button id="play" class="play" aria-label="Play" title="Play / pause (space)"></button>
+        <button id="next" class="icon-btn" aria-label="Next second" title="Next second (→)"></button>
+      </div>
+      <div class="time"><span id="clock">00:00</span><span class="muted"> / <span id="duration">00:00</span></span></div>
+      <div class="timeline" id="timeline" tabindex="0" aria-label="Timeline">
+        <div class="timeline-track">
+          <div class="timeline-off" id="timeline-off" title="traffic variables are evaluated from t0 = 15 s on"></div>
+          <div class="timeline-fill" id="timeline-fill"></div>
+          <div class="timeline-ticks" id="timeline-ticks"></div>
+        </div>
+        <div class="timeline-thumb" id="timeline-thumb"></div>
+        <div class="timeline-hover" id="timeline-hover"></div>
+      </div>
+      <div class="t0-box" title="Moment of the prediction: before it is observed, after it is predicted">t0 <b id="t0">0</b> s</div>
+      <div class="player-group"><span class="control-label">Speed</span><div id="speed"></div></div>
+      <div class="player-group" title="How far the prediction looks ahead"><span class="control-label">Horizon s</span><div id="horizon"></div></div>
+    </div>
+  </footer>
+
+  <div class="scrim" id="scrim"></div>
+  <aside class="drawer" id="drawer" aria-label="How it works">
+    <div class="drawer-head"><div class="eyebrow">[?] HOW IT WORKS</div><button id="drawer-close" class="icon-btn" aria-label="Close"></button></div>
+    <p>At every moment <b>t0</b> the system predicts where each vehicle will be during the next <b>h seconds</b> (h = <b>horizon</b>).
+      From the predicted paths it computes for every approach (<b>zone</b>, the area in front of a black counting line) how full it will be
+      (<b>density</b>), how many vehicles pass (<b>flow</b>) and how fast they drive (<b>speed</b>), and compares this with what <b>actually</b>
+      happened. Vehicles that appear only after t0 are added as an estimate (<b>inflow</b>); with <i>Visible at t0</i> in the header they are left
+      out and the prediction alone is rated.</p>
+    <dl class="glossary">
+      <dt>t0</dt><dd>moment of the prediction; before it is observed, after it is predicted</dd>
+      <dt>horizon h</dt><dd>how far the prediction looks ahead (1–15 s)</dd>
+      <dt>CV</dt><dd>constant velocity; a formula, no AI: speed from the last two positions (0.2 s), keeps driving straight on</dd>
+      <dt>CA</dt><dd>constant acceleration; a formula, no AI: like CV, plus the last acceleration (from three positions, 0.4 s); overshoots at long horizons</dd>
+      <dt>GRU</dt><dd>main model, a learned neural network: reads the last 0.4 s of one vehicle (position, speed, car or truck/bus) and predicts the next 15 s step by step. It sees neither the map nor other vehicles nor traffic lights. Trained on inD intersections; motorways (highD, exiD) have their own model trained on highD</dd>
+      <dt>LSTM</dt><dd>same as GRU with another type of network (with an extra memory cell); for comparison</dd>
+      <dt>naive</dt><dd>no prediction: the next h seconds are like the last h seconds; a prediction should beat this</dd>
+      <dt>FDE</dt><dd>distance between predicted and actual position after h seconds, in metres</dd>
+      <dt>MAE</dt><dd>mean absolute error of density, flow or speed</dd>
+    </dl>
+    <div class="eyebrow">[⌨] KEYS</div>
+    <dl class="glossary keys">
+      <dt>space</dt><dd>play / pause</dd>
+      <dt>← →</dt><dd>one second back / forward (with shift: 10 s)</dd>
+      <dt>esc</dt><dd>close this panel or the vehicle card</dd>
+      <dt>drag · wheel</dt><dd>move and zoom the map; double click fits it</dd>
+    </dl>
+  </aside>
+
+  <div class="loader"><div class="loader-box"><span class="spinner"></span><span id="loading-text">Loading…</span></div></div>
+</body>
+</html>
