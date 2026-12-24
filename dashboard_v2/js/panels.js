@@ -106,7 +106,7 @@ export function meanErrors(data, samples, n) {
 // that predicts too short / too far, too far left / right or too slow / too fast shows at a glance.
 export function errorBars(rows, { wide = false } = {}) {
   const metrics = [["ADE", "m", "ade", 1], ["FDE", "m", "fde", 1], ["along", "m", "lon", 1, ["behind", "ahead"]],
-    ["across", "m", "lat", 1, ["right", "left"]], ["Δv", "km/h", "dv", 1, ["slower", "faster"]]];
+    ["across", "m", "lat", 1, ["left", "right"]], ["Δv", "km/h", "dv", 1, ["slower", "faster"]]];
   return el("div", { class: "err-blocks" + (wide ? " wide" : "") }, metrics.map(([label, unit, k, digits, sides]) => {
     const max = Math.max(1e-9, ...rows.map(([, e]) => Math.abs(e?.[k] ?? 0)));
     return el("div", { class: "err-block" + (sides ? " diverging" : "") },
@@ -140,7 +140,8 @@ function trajectoryErrors(data, i, series, n, headingDeg) {
   return {
     ade: dist.reduce((x, y) => x + y, 0) / n, fde: dist[n - 1],
     lon: ex * Math.cos(a) + ey * Math.sin(a),
-    lat: (sc.y_down ? -1 : 1) * (-ex * Math.sin(a) + ey * Math.cos(a)),     // y pointing down mirrors left and right
+    // positive = to the right of the driving direction (left drifts are drawn on the left); y pointing down mirrors the sides
+    lat: (sc.y_down ? 1 : -1) * (-ex * Math.sin(a) + ey * Math.cos(a)),
     dv: speed(pred) - speed(truth),
   };
 }
