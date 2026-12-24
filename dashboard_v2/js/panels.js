@@ -62,7 +62,7 @@ export function vehiclePanel(root, data) {
   const r = data.frame(Math.round(t0 * data.tracks.rate_hz)).get(id);
   if (r == null) {
     root.replaceChildren(head("●", { kicker: "VEHICLE", name: String(id) }, `t0 = ${t0} s`, close),
-      el("p", { class: "empty" }, "Not in the image at this t0. Click a vehicle or a zone on the map."));
+      el("div", { class: "panel-section" }, el("p", { class: "empty" }, "Currently not in the map")));
     return;
   }
   const v = data.row(r);
@@ -80,14 +80,17 @@ export function vehiclePanel(root, data) {
   const scope = el("div", { class: "err-switch" },
     segmented([["now", "this t0"], ["track", "whole track"]], state.errScope, (errScope) => set({ errScope }), { small: true, label: "Errors of" }),
     el("span", { class: "unit" }, track ? `mean over ${count} prediction${count === 1 ? "" : "s"} of this vehicle` : `prediction made at t0 = ${t0} s`));
-  const errors = samples.length ? errorBars(rows) : el("p", { class: "empty" }, "No prediction: visible for less than 0.4 s at t0.");
+  const ok = samples.length && count;
+  const errors = !samples.length ? el("p", { class: "empty" }, "No prediction: visible for less than 0.4 s at t0.")
+    : !count ? el("p", { class: "empty" }, `Not visible long enough to evaluate h = ${h} s.`)
+    : errorBars(rows);
   root.replaceChildren(
     head("●", { kicker: "VEHICLE", name: `${CLASS_NAMES[v.cls]} ${id}` }, `at t0 = ${t0} s`, close),
     el("dl", { class: "facts" }, facts.flatMap(([k, val]) => [el("dt", {}, k), el("dd", {}, val)])),
     el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, `[◇] ERRORS OVER THE NEXT ${h} s`), scope, errors,
-      el("p", { class: "hint" }, `ADE = mean distance over 0 … ${h} s, FDE = distance after ${h} s. along = predicted position ahead of or behind `
+      ok ? el("p", { class: "hint" }, `ADE = mean distance over 0 … ${h} s, FDE = distance after ${h} s. along = predicted position ahead of or behind `
         + "the actual one in the driving direction at t0 (timing, e.g. braking), across = to its left or right (lane, turn), "
-        + `Δv = predicted − actual speed at ${h} s. – = the vehicle has left the image by then.`)));
+        + `Δv = predicted − actual speed at ${h} s.`) : null));
 }
 
 // Mean Level 1 errors per model over the given samples (vehicle × t0); a sample counts if the vehicle is still in the
