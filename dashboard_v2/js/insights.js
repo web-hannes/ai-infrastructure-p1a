@@ -3,13 +3,14 @@
 // width shows how many paths it stands for.
 import { state, set } from "./store.js";
 import { el, svg, segmented, fmt, COLORS, MODELS } from "./util.js";
+import { meanErrors, errorBars } from "./panels.js";
 
 const ANGLE_BIN = 10;                               // degrees: bundles by direction of the end point …
 const DIST_EDGES = [1, 5, 10, 20, 35, 60, 100];     // … and its distance [m]; below 1 m = standing
 const TURN_DEG = 20;                                // end point more than 20° to the side = turn
 const MAX_WIDTH = 8, MIN_WIDTH = 0.5;              // px, the most frequent bundle and a single path
 const MIN_MOVE_M = 0.3;                            // below this the last 0.4 s give no reliable direction
-const cache = new Map();
+const cache = new Map(), errorCache = new Map();
 
 // paths of all samples whose actual future reaches h, in the vehicle frame (x = driving direction, y = left)
 function vehiclePaths(data, h) {
@@ -109,12 +110,6 @@ export function insightsPage(root, data) {
   const maxCount = Math.max(1, ...names.flatMap((nm) => results[nm].bundles.map((b) => b.count)));
   const s = results[name].stats, pct = (v) => `${fmt((100 * v) / Math.max(1, s.total))} %`;
 
-  const row = (nm) => {
-    const t = results[nm].stats, p = (v) => fmt((100 * v) / Math.max(1, t.total), 1);
-    return el("tr", { class: (nm === "actual" ? "strong" : "") + (nm === name ? " hl" : "") },
-      el("th", {}, el("i", { class: "sw", style: `background:${COLORS[nm]}` }), nm),
-      el("td", {}, p(t.straight)), el("td", {}, p(t.left)), el("td", {}, p(t.right)), el("td", {}, p(t.standing)));
-  };
   const box = el("div", { class: "fan-box" });
   root.replaceChildren(
     el("div", { class: "section-head" },
@@ -134,12 +129,22 @@ export function insightsPage(root, data) {
         el("div", { class: "kpis" }, ...[["straight", s.straight], ["left", s.left], ["right", s.right], ["standing", s.standing]].map(([k, v]) =>
           el("div", { class: "kpi" }, el("span", {}, k), el("b", {}, pct(v)))))),
       box),
-    el("div", { class: "card" },
-      el("div", { class: "card-head slim" }, el("div", { class: "eyebrow" }, `[■] SHARE OF PATHS AFTER ${h} s, % · ALL MODELS`)),
-      el("div", { class: "table-scroll" }, el("table", { class: "data wide" },
-        el("thead", {}, el("tr", {}, el("th", {}, ""), ...["straight", "left", "right", "standing"].map((t) => el("th", {}, t)))),
-        el("tbody", {}, names.map(row)))),
-      el("p", { class: "hint" }, `Turn = end point more than ${TURN_DEG}° to the side of the driving direction at t0; standing = moves less than 1 m. `
-        + "Compare each model with the actual row: a model that predicts too few turns or stops keeps driving straight where real vehicles turn or wait.")));
+    errorCard(data, h));
   fan(box, name, results, maxCount);
+}
+
+// The vehicle card's error charts, averaged over every vehicle and every t0 of the recording (the test part shown here)
+function errorCard(data, h) {
+  const sc = data.scene, key = `${sc.key}/${h}`;
+  if (!errorCache.has(key)) errorCache.set(key, meanErrors(data, data.samples.trackId.map((_, s) => s), h * sc.rate_hz));
+  const rows = errorCache.get(key), count = Math.max(0, ...rows.map(([, e]) => e?.count ?? 0));
+  return el("div", { class: "card" },
+    el("div", { class: "card-head" },
+      el("div", {}, el("div", { class: "eyebrow" }, `[■] ERRORS OVER THE NEXT ${h} s · ALL VEHICLES`),
+        el("h2", {}, "Does a model predict too short, too far or too fast?")),
+      el("div", { class: "kpis" }, el("div", { class: "kpi" }, el("span", {}, "predictions"), el("b", {}, fmt(count))))),
+    errorBars(rows, { wide: true }),
+    el("p", { class: "hint" }, `Mean over all ${fmt(count)} predictions (every vehicle at every t0) of ${sc.dataset} · ${String(sc.recording).padStart(2, "0")} `
+      + `whose vehicle is still in the image after ${h} s. ADE / FDE = mean / final distance. along, across and Δv are signed means, so they show a `
+      + "systematic tendency: ahead = predicted too far, faster = predicted too fast, left / right = drifts to one side."));
 }

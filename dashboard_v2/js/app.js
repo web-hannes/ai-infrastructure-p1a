@@ -156,7 +156,7 @@ subscribe((changed) => {
   if (has("t", "playing")) renderPlayer();
   if (has("t", "t0", "h", "mapModels", "zone", "vehicle") && state.page === "map") map.draw();
   if (has("mapModels")) renderMapChips();
-  if (state.page === "map" && has("t0", "h", "zone", "vehicle", "barModel")) { renderSide(); zoneTable($("#zone-table"), data); }
+  if (state.page === "map" && has("t0", "h", "zone", "vehicle", "barModel", "errScope")) { renderSide(); zoneTable($("#zone-table"), data); }
   if (state.page === "series") {
     if (has("zone", "barModel", "tsValue", "tsSmooth")) seriesControls($("#series-controls"), data);
     if (has("t0", "h", "zone", "barModel", "tsValue", "tsSmooth")) seriesChart($("#series-chart"), data);

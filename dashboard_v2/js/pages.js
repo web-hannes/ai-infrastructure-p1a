@@ -110,6 +110,33 @@ function overviewStrip(root, t0s, actual, lo, hi, t0) {
   root.onpointerup = () => { root.onpointermove = null; };
 }
 
+// The table of the task: per horizon and model ADE, FDE (Level 1) and the speed, flow and density MAE (Level 2).
+// Level 2 follows the header switch; the best value per horizon and column is bold.
+function summaryTable(sc, mode) {
+  const names = Object.keys(VARIANTS[mode]).filter((n) => n !== "actual");
+  const columns = [["ADE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.ADE_m],
+    ["FDE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.FDE_m],
+    ...Object.entries(VALUES).map(([k, v]) => [`${v.label} MAE`, v.unit,
+      (n, h) => sc.errors[mode].find((r) => r.variant === VARIANTS[mode][n] && r.horizon_s === h)?.[`${k} [${v.unit}] MAE`]])];
+  const body = sc.horizons_s.flatMap((h) => {
+    const values = names.map((n) => columns.map(([, , get]) => get(n, h) ?? null));
+    const best = columns.map((_, c) => Math.min(...values.map((v) => v[c]).filter((v) => v != null)));
+    return names.map((n, i) => el("tr", { class: i === 0 ? "group" : "" },
+      i === 0 ? el("th", { rowspan: names.length, class: "h" }, `${h} s`) : null,
+      el("th", {}, el("i", { class: "sw", style: `background:${COLORS[n]}` }), NAMES[n]),
+      ...values[i].map((v, c) => el("td", { class: v != null && v === best[c] ? "best" : "" }, v == null ? "–" : fmt(v, v < 10 ? 2 : v < 100 ? 1 : 0)))));
+  });
+  return el("div", { class: "card" },
+    el("div", { class: "card-head slim" }, el("div", { class: "eyebrow" }, `[■] SUMMARY · ${mode === "all" ? "ALL VEHICLES" : "VISIBLE AT t0"}`)),
+    el("div", { class: "table-scroll" }, el("table", { class: "data wide summary" },
+      el("thead", {}, el("tr", {}, el("th", {}, "h"), el("th", {}, "model"),
+        ...columns.map(([label, unit]) => el("th", {}, label, el("span", { class: "unit" }, ` ${unit}`))))),
+      el("tbody", {}, body))),
+    el("p", { class: "hint" }, "ADE / FDE: mean / final distance between predicted and actual position (Level 1, vehicles still visible). "
+      + "MAE: mean absolute error of the traffic variables per zone and window (Level 2). Bold = best per horizon. "
+      + (mode === "all" ? "The naive guess predicts no paths, so it has no ADE / FDE." : "Level 2 only over the vehicles visible at t0; no naive guess.")));
+}
+
 export function accuracyPage(root, data, sensitivity) {
   const { mode, accValue, sensH } = state, sc = data.scene, errors = sc.errors[mode];
   const names = Object.keys(VARIANTS[mode]).filter((n) => n !== "actual");
@@ -129,6 +156,7 @@ export function accuracyPage(root, data, sensitivity) {
     el("div", { class: "section-head" },
       el("div", {}, el("div", { class: "eyebrow" }, "[▲] ACCURACY"), el("h1", {}, "How good is the prediction?"),
         el("p", { class: "lead" }, `Average error over the whole test set of ${sc.dataset}, per horizon. Lower is better.`))),
+    summaryTable(sc, mode),
     el("div", { class: "grid-2" },
       el("div", { class: "card" },
         el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 2 · TRAFFIC VARIABLES"), el("h2", {}, `Error of the predicted ${VALUES[accValue].label.toLowerCase()}`)),

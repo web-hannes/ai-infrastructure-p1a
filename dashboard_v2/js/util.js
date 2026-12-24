@@ -41,7 +41,11 @@ export function svg(tag, attrs = {}) {
 }
 
 export const fmt = (v, digits = 0) => (v == null || Number.isNaN(v) ? "–" : v.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
-export const signed = (v, digits = 0) => (v == null || Number.isNaN(v) ? "–" : (v > 0 ? "+" : v < 0 ? "−" : "±") + fmt(Math.abs(v), digits));
+export function signed(v, digits = 0) {
+  if (v == null || Number.isNaN(v)) return "–";
+  const r = +v.toFixed(digits);                   // sign of the shown value, so a tiny −0.04 reads "±0.0", not "−0.0"
+  return (r > 0 ? "+" : r < 0 ? "−" : "±") + fmt(Math.abs(r), digits);
+}
 export function clock(s) {
   const m = Math.floor(s / 60);
   return `${String(m).padStart(2, "0")}:${String(Math.floor(s - 60 * m)).padStart(2, "0")}`;

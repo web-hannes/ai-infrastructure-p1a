@@ -4,7 +4,7 @@ import { state, set } from "./store.js";
 import { COLORS, DASHES, CLASS_NAMES, inside, fmt } from "./util.js";
 
 const INK = "#0a0a0a";
-const TRAIL_S = 2;                       // observed path: the last 2 s
+const TRAIL_S = 0.4;                     // observed path: the last 0.4 s, exactly what the models see
 
 export class MapView {
   constructor(wrap) {
@@ -141,7 +141,7 @@ export class MapView {
     const c = this.ctx, d = this.data, rate = d.tracks.rate_hz, k = Math.floor(state.t * rate + 1e-6);
     c.strokeStyle = "rgba(10,10,10,0.55)"; c.lineWidth = 1.2;
     for (const v of this.vehicles) {
-      const pts = d.trail(v.id, k - TRAIL_S * rate, k);
+      const pts = d.trail(v.id, k - Math.round(TRAIL_S * rate), k);
       if (pts.length < 2) continue;
       pts.push([v.x, v.y]);
       this.path(pts);

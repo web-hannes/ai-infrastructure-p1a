@@ -1,5 +1,5 @@
 // App state with change notification, and access to the exported data of one recording.
-import { VARIANTS, NO_VALUE, inside } from "./util.js";
+import { VARIANTS, NO_VALUE } from "./util.js";
 
 const listeners = [];
 export const state = {
@@ -8,7 +8,7 @@ export const state = {
   t: 0, t0: 0, h: 5, zone: 0, vehicle: null,
   playing: false, speed: 1,
   mapModels: ["GRU"], barModel: "GRU",
-  insModel: "GRU", tsValue: "density", tsSmooth: false, accValue: "density", sensH: 5,
+  insModel: "GRU", errScope: "now", tsValue: "density", tsSmooth: false, accValue: "density", sensH: 5,
 };
 
 export function subscribe(fn) { listeners.push(fn); }
@@ -58,8 +58,6 @@ export class SceneData {
     const range = (v) => v.reduce(([lo, hi], a) => [Math.min(lo, a), Math.max(hi, a)], [Infinity, -Infinity]);
     const [x0, x1] = range(tracks.x), [y0, y1] = range(tracks.y);
     this.bounds = [x0 - 8, x1 + 8, y0 - 8, y1 + 8];
-    this.firstSeen = new Map();
-    tracks.id.forEach((id, i) => { if (!this.firstSeen.has(id)) this.firstSeen.set(id, i); });
     this.tMax = (tracks.offsets.length - 2) / tracks.rate_hz;
   }
 
@@ -104,11 +102,6 @@ export class SceneData {
     return pts;
   }
 
-  firstTime(id) {
-    const r = this.firstSeen.get(id);
-    return this.tracks.offsets.findIndex((o, k) => o <= r && r < this.tracks.offsets[k + 1]) / this.tracks.rate_hz;
-  }
-
   samplesAt(t0) { return this.byT0.get(t0) ?? []; }
 
   // point `step` of series s (0 = actual future, then scene.models) of sample i, null if missing
@@ -138,13 +131,6 @@ export class SceneData {
   valueAt(mode, name, h, arm, value, t0) {
     const v = this.values(mode, name, h, arm, value), i = this.l2Index.get(t0);
     return v && i != null ? v[i] : null;
-  }
-
-  // zone a vehicle is counted in (inside the polygon and driving inbound, as in the notebook), null outside all zones
-  zoneOf(x, y, headingDeg) {
-    const rad = (headingDeg * Math.PI) / 180;
-    const a = this.scene.arms.findIndex((arm) => arm.dir_in[0] * Math.cos(rad) + arm.dir_in[1] * Math.sin(rad) > 0 && inside([x, y], arm.zone));
-    return a < 0 ? null : a;
   }
 }
 

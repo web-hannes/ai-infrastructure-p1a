@@ -201,8 +201,19 @@ main { padding: 20px 24px; max-width: 1680px; margin: 0 auto; }
 .facts dt:first-of-type, .facts dd:first-of-type { border-top: 0; }
 .hbars { display: flex; flex-direction: column; gap: 8px; }
 .hbar { display: grid; grid-template-columns: 44px 1fr 64px; align-items: center; gap: 10px; font: 12px var(--mono); }
-.hbar-track { height: 10px; background: var(--panel); border: 1px solid var(--line); }
-.hbar-track span { display: block; height: 100%; }
+.hbar-track { position: relative; height: 10px; background: var(--panel); border: 1px solid var(--line); }
+.hbar-track span { position: absolute; top: 0; left: 0; display: block; height: 100%; }
+.err-blocks { display: flex; flex-direction: column; gap: 14px; }
+.err-block { display: flex; flex-direction: column; gap: 5px; }
+.err-blocks.wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px 28px; }
+.err-switch { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 12px; }
+.err-head { display: flex; align-items: baseline; gap: 4px; font: 12px var(--mono); }
+.err-sides { font-size: 10px; color: var(--muted); }
+.err-sides-track { display: flex; }
+.err-sides-track span { flex: 1; padding: 0 6px; }
+.err-sides-track span:first-child { text-align: right; }
+.err-block .hbar { gap: 8px; grid-template-columns: 40px 1fr 52px; font-size: 11px; }
+.diverging .hbar-track::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--ink); }
 .hbar b { text-align: right; font-weight: 500; }
 
 table.data { width: 100%; border-collapse: collapse; font: 12px var(--mono); font-variant-numeric: tabular-nums; }
@@ -216,6 +227,13 @@ table.data th.click { cursor: pointer; }
 table.data th.click:hover { color: var(--ink); }
 table.data th.click.on { color: var(--paper); background: var(--ink); }
 .table-scroll { overflow-x: auto; }
+table.summary tr.group th, table.summary tr.group td { border-top: 1px solid var(--ink); }
+table.summary tbody tr:first-child th, table.summary tbody tr:first-child td { border-top: 0; }
+table.summary th.h { vertical-align: top; font-weight: 600; width: 48px; }
+table.summary td.best { font-weight: 700; }
+table.data.wide tbody th .sw { margin-right: 8px; }
+table.summary thead th:nth-child(-n+2) { text-align: left; }
+table.summary .unit { text-transform: none; letter-spacing: 0; }
 
 /* ---- charts ---- */
 .chart { display: block; overflow: visible; font-family: var(--mono); }

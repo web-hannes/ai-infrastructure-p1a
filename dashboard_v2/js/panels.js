@@ -65,35 +65,84 @@ export function vehiclePanel(root, data) {
       el("p", { class: "empty" }, "Not in the image at this t0. Click a vehicle or a zone on the map."));
     return;
   }
-  const v = data.row(r), zone = data.zoneOf(v.x, v.y, v.heading);
+  const v = data.row(r);
   const facts = [
     ["class", CLASS_NAMES[v.cls]],
     ["length × width", v.length > 0 && v.width > 0 ? `${fmt(v.length, 1)} × ${fmt(v.width, 1)} m` : "–"],
     ["speed", v.speed == null ? "–" : `${fmt(v.speed)} km/h`],
-    ["acceleration", v.acc == null ? "–" : `${signed(v.acc, 1)} m/s²`],
-    ["in the image for", `${fmt(t0 - data.firstTime(id))} s`],
-    ["zone", zone == null ? "–" : sc.arms[zone].label],
   ];
-  const i = data.samplesAt(t0).find((s) => data.samples.trackId[s] === id);
-  let errors;
-  if (i == null) errors = el("p", { class: "empty" }, "No prediction: visible for less than 0.4 s at t0.");
-  else {
-    const n = h * sc.rate_hz - 1, truth = data.point(i, 0, n);
-    const err = sc.models.map((m) => {
-      const p = data.point(i, sc.series.indexOf(m), n);
-      return [m, truth && p ? Math.hypot(p[0] - truth[0], p[1] - truth[1]) : null];
-    });
-    const max = Math.max(1, ...err.map(([, e]) => e ?? 0));
-    errors = el("div", { class: "hbars" }, err.map(([m, e]) => el("div", { class: "hbar" },
-      el("span", { class: "hbar-name" }, m),
-      el("span", { class: "hbar-track" }, el("span", { style: `width:${e == null ? 0 : (100 * e) / max}%;background:${COLORS[m]}` })),
-      el("b", {}, e == null ? "–" : `${fmt(e, 1)} m`))));
-  }
+  // "now": the prediction made at this t0; "track": the mean over every t0 of this vehicle, constant while playing
+  const n = h * sc.rate_hz, track = state.errScope === "track";
+  const samples = track ? data.samples.trackId.flatMap((tid, s) => (tid === id ? [s] : []))
+    : data.samplesAt(t0).filter((s) => data.samples.trackId[s] === id);
+  const rows = meanErrors(data, samples, n);
+  const count = Math.max(0, ...rows.map(([, e]) => e?.count ?? 0));
+  const scope = el("div", { class: "err-switch" },
+    segmented([["now", "this t0"], ["track", "whole track"]], state.errScope, (errScope) => set({ errScope }), { small: true, label: "Errors of" }),
+    el("span", { class: "unit" }, track ? `mean over ${count} prediction${count === 1 ? "" : "s"} of this vehicle` : `prediction made at t0 = ${t0} s`));
+  const errors = samples.length ? errorBars(rows) : el("p", { class: "empty" }, "No prediction: visible for less than 0.4 s at t0.");
   root.replaceChildren(
     head("●", { kicker: "VEHICLE", name: `${CLASS_NAMES[v.cls]} ${id}` }, `at t0 = ${t0} s`, close),
     el("dl", { class: "facts" }, facts.flatMap(([k, val]) => [el("dt", {}, k), el("dd", {}, val)])),
-    el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, `[◇] POSITION ERROR AFTER ${h} s`), errors,
-      el("p", { class: "hint" }, `Distance between predicted and actual position after ${h} s; – = the vehicle has left the image by then.`)));
+    el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, `[◇] ERRORS OVER THE NEXT ${h} s`), scope, errors,
+      el("p", { class: "hint" }, `ADE = mean distance over 0 … ${h} s, FDE = distance after ${h} s. along = predicted position ahead of or behind `
+        + "the actual one in the driving direction at t0 (timing, e.g. braking), across = to its left or right (lane, turn), "
+        + `Δv = predicted − actual speed at ${h} s. – = the vehicle has left the image by then.`)));
+}
+
+// Mean Level 1 errors per model over the given samples (vehicle × t0); a sample counts if the vehicle is still in the
+// image after n steps. The heading at t0 is the one of the box, as in the notebook's level1.
+export function meanErrors(data, samples, n) {
+  const sc = data.scene, rate = data.tracks.rate_hz;
+  const heading = samples.map((s) => data.tracks.heading[data.frame(Math.round(data.samples.t0_s[s] * rate)).get(data.samples.trackId[s])]);
+  return sc.models.map((m) => {
+    const all = samples.map((s, j) => trajectoryErrors(data, s, sc.series.indexOf(m), n, heading[j])).filter(Boolean);
+    const mean = (k) => all.reduce((x, e) => x + e[k], 0) / all.length;
+    return [m, all.length ? { ade: mean("ade"), fde: mean("fde"), lon: mean("lon"), lat: mean("lat"), dv: mean("dv"), count: all.length } : null];
+  });
+}
+
+// One small bar chart per error: ADE / FDE as bars from 0, the signed errors as bars from a middle 0, so a model
+// that predicts too short / too far, too far left / right or too slow / too fast shows at a glance.
+export function errorBars(rows, { wide = false } = {}) {
+  const metrics = [["ADE", "m", "ade", 1], ["FDE", "m", "fde", 1], ["along", "m", "lon", 1, ["behind", "ahead"]],
+    ["across", "m", "lat", 1, ["right", "left"]], ["Δv", "km/h", "dv", 1, ["slower", "faster"]]];
+  return el("div", { class: "err-blocks" + (wide ? " wide" : "") }, metrics.map(([label, unit, k, digits, sides]) => {
+    const max = Math.max(1e-9, ...rows.map(([, e]) => Math.abs(e?.[k] ?? 0)));
+    return el("div", { class: "err-block" + (sides ? " diverging" : "") },
+      el("div", { class: "err-head" }, el("b", {}, label), el("span", { class: "unit" }, ` ${unit}`)),
+      rows.map(([m, e]) => {
+        const val = e ? e[k] : null, w = val == null ? 0 : (100 * Math.abs(val)) / max;
+        // signed bars start at the middle 0 and grow towards their side
+        const bar = el("span", { class: "hbar-fill", style: sides
+          ? `width:${w / 2}%;left:${val < 0 ? 50 - w / 2 : 50}%;background:${COLORS[m]}` : `width:${w}%;background:${COLORS[m]}` });
+        return el("div", { class: "hbar" }, el("span", { class: "hbar-name" }, m), el("span", { class: "hbar-track" }, bar),
+          el("b", {}, val == null ? "–" : sides ? signed(val, digits) : fmt(val, digits)));
+      }),
+      // the meaning of both sides, under the bars and split at the middle 0
+      sides ? el("div", { class: "hbar err-sides" }, el("span", {}),
+        el("span", { class: "err-sides-track" }, el("span", {}, `← ${sides[0]}`), el("span", {}, `${sides[1]} →`)), el("span", {})) : null);
+  }));
+}
+
+// Level 1 errors of one sample and model (as in the notebook's level1): ADE and FDE over the first n steps, and at
+// step n the error along / across the heading at t0 and the speed error; null if the vehicle has left the image by then.
+function trajectoryErrors(data, i, series, n, headingDeg) {
+  const sc = data.scene, truth = [], pred = [];
+  for (let k = 0; k < n; k++) {
+    const t = data.point(i, 0, k), p = data.point(i, series, k);
+    if (!t || !p) return null;
+    truth.push(t); pred.push(p);
+  }
+  const dist = truth.map((t, k) => Math.hypot(pred[k][0] - t[0], pred[k][1] - t[1]));
+  const a = (headingDeg * Math.PI) / 180, ex = pred[n - 1][0] - truth[n - 1][0], ey = pred[n - 1][1] - truth[n - 1][1];
+  const speed = (q) => (n < 2 ? 0 : (Math.hypot(q[n - 1][0] - q[n - 2][0], q[n - 1][1] - q[n - 2][1]) * sc.rate_hz * 3.6));
+  return {
+    ade: dist.reduce((x, y) => x + y, 0) / n, fde: dist[n - 1],
+    lon: ex * Math.cos(a) + ey * Math.sin(a),
+    lat: (sc.y_down ? -1 : 1) * (-ex * Math.sin(a) + ey * Math.cos(a)),     // y pointing down mirrors left and right
+    dv: speed(pred) - speed(truth),
+  };
 }
 
 export function zoneTable(root, data) {
