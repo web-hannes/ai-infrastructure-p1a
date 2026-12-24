@@ -174,7 +174,7 @@ async function open(key) {
   try {
     data = await loadScene(key);
   } catch (e) {
-    $("#loading-text").textContent = `Could not load ${key}: ${e.message}. Run dashboard_v2/export.py first.`;
+    $("#loading-text").textContent = `Could not load ${key}: ${e.message}. Run dashboard/export.py first.`;
     return;
   }
   state.scene = data.scene;
@@ -200,7 +200,7 @@ async function main() {
   try {
     index = await fetch("data/index.json").then((r) => r.json());
   } catch {
-    $("#loading-text").textContent = "No data found. Run: uv run python dashboard_v2/export.py";
+    $("#loading-text").textContent = "No data found. Run: uv run python dashboard/export.py";
     return;
   }
   map = new MapView($("#map-wrap"));

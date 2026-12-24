@@ -1,9 +1,9 @@
 """Converts what Section 10 of `inD_prediction_notebook.ipynb` writes to `prediction_outputs/dashboard/` into files the
-browser reads directly (JSON, and the paths as 16-bit integers). Writes to dashboard_v2/data/ (gitignored: levelX data
+browser reads directly (JSON, and the paths as 16-bit integers). Writes to dashboard/data/ (gitignored: levelX data
 may not be shared). Run from the repository root, then serve the folder:
 
-    uv run python dashboard_v2/export.py
-    uv run python -m http.server 8000 -d dashboard_v2
+    uv run python dashboard/export.py
+    uv run python -m http.server 8000 -d dashboard
 """
 
 from __future__ import annotations

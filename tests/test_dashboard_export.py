@@ -1,4 +1,4 @@
-"""Tests for dashboard_v2/export.py (the browser reads what it writes).
+"""Tests for dashboard/export.py (the browser reads what it writes).
 
 Run from the repository root:
     python -m unittest discover -s tests -v
@@ -15,12 +15,12 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("export_v2", ROOT / "dashboard_v2" / "export.py")
+spec = importlib.util.spec_from_file_location("dashboard_export", ROOT / "dashboard" / "export.py")
 export = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(export)
 
 
-class TestExportV2(unittest.TestCase):
+class TestExport(unittest.TestCase):
     def test_paths_as_int16_decimetres(self):
         fut = np.array([[[1.04, -2.0], [np.nan, np.nan]]])
         gru = np.array([[[1.0, -2.06], [5000.0, 3.0]]])
