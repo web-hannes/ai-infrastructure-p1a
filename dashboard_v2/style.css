@@ -205,6 +205,8 @@ main { padding: 20px 24px; max-width: 1680px; margin: 0 auto; }
 .hbar-track span { position: absolute; top: 0; left: 0; display: block; height: 100%; }
 .err-blocks { display: flex; flex-direction: column; gap: 14px; }
 .err-block { display: flex; flex-direction: column; gap: 5px; }
+.err-head, th.has-info { cursor: help; }
+.err-head .info, th.has-info .info { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
 .err-blocks.wide { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px 28px; }
 .err-switch { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 12px; }
 .err-head { display: flex; align-items: baseline; gap: 4px; font: 12px var(--mono); }

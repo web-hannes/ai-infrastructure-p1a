@@ -2,6 +2,7 @@
 // with noisy input).
 import { state, set, wape } from "./store.js";
 import { barLine, lineChart, legend } from "./charts.js";
+import { ERROR_INFO } from "./panels.js";
 import { el, segmented, fmt, signed, smooth, VALUES, COLORS, DASHES, NAMES, VARIANTS, MODELS } from "./util.js";
 
 const SMOOTH_S = 30;
@@ -114,8 +115,8 @@ function overviewStrip(root, t0s, actual, lo, hi, t0) {
 // Level 2 follows the header switch; the best value per horizon and column is bold.
 function summaryTable(sc, mode) {
   const names = Object.keys(VARIANTS[mode]).filter((n) => n !== "actual");
-  const columns = [["ADE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.ADE_m],
-    ["FDE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.FDE_m],
+  const columns = [["ADE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.ADE_m, ERROR_INFO.ade],
+    ["FDE", "m", (n, h) => sc.level1.find((r) => r.model === n && r.horizon_s === h)?.FDE_m, ERROR_INFO.fde],
     ...Object.entries(VALUES).map(([k, v]) => [`${v.label} MAE`, v.unit,
       (n, h) => sc.errors[mode].find((r) => r.variant === VARIANTS[mode][n] && r.horizon_s === h)?.[`${k} [${v.unit}] MAE`]])];
   const body = sc.horizons_s.flatMap((h) => {
@@ -130,11 +131,10 @@ function summaryTable(sc, mode) {
     el("div", { class: "card-head slim" }, el("div", { class: "eyebrow" }, `[■] SUMMARY · ${mode === "all" ? "ALL VEHICLES" : "VISIBLE AT t0"}`)),
     el("div", { class: "table-scroll" }, el("table", { class: "data wide summary" },
       el("thead", {}, el("tr", {}, el("th", {}, "h"), el("th", {}, "model"),
-        ...columns.map(([label, unit]) => el("th", {}, label, el("span", { class: "unit" }, ` ${unit}`))))),
+        ...columns.map(([label, unit, , info]) => el("th", { title: info, class: info ? "has-info" : null },
+          el("span", { class: info ? "info" : null }, label), el("span", { class: "unit" }, ` ${unit}`))))),
       el("tbody", {}, body))),
-    el("p", { class: "hint" }, "ADE / FDE: mean / final distance between predicted and actual position (Level 1, vehicles still visible). "
-      + "MAE: mean absolute error of the traffic variables per zone and window (Level 2). Bold = best per horizon. "
-      + (mode === "all" ? "The naive guess predicts no paths, so it has no ADE / FDE." : "Level 2 only over the vehicles visible at t0; no naive guess.")));
+    null);
 }
 
 export function accuracyPage(root, data, sensitivity) {

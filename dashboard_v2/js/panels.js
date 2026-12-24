@@ -107,13 +107,21 @@ export function meanErrors(data, samples, n) {
 
 // One small bar chart per error: ADE / FDE as bars from 0, the signed errors as bars from a middle 0, so a model
 // that predicts too short / too far, too far left / right or too slow / too fast shows at a glance.
+export const ERROR_INFO = {
+  ade: "Mean distance to the actual position",
+  fde: "Distance to the actual position at the end",
+  lon: "Ahead of or behind the actual position",
+  lat: "Left or right of the actual position",
+  dv: "Predicted minus actual speed",
+};
+
 export function errorBars(rows, { wide = false } = {}) {
   const metrics = [["ADE", "m", "ade", 1], ["FDE", "m", "fde", 1], ["along", "m", "lon", 1, ["behind", "ahead"]],
     ["across", "m", "lat", 1, ["left", "right"]], ["Δv", "km/h", "dv", 1, ["slower", "faster"]]];
   return el("div", { class: "err-blocks" + (wide ? " wide" : "") }, metrics.map(([label, unit, k, digits, sides]) => {
     const max = Math.max(1e-9, ...rows.map(([, e]) => Math.abs(e?.[k] ?? 0)));
     return el("div", { class: "err-block" + (sides ? " diverging" : "") },
-      el("div", { class: "err-head" }, el("b", {}, label), el("span", { class: "unit" }, ` ${unit}`)),
+      el("div", { class: "err-head", title: ERROR_INFO[k] }, el("b", { class: "info" }, label), el("span", { class: "unit" }, ` ${unit}`)),
       rows.map(([m, e]) => {
         const val = e ? e[k] : null, w = val == null ? 0 : (100 * Math.abs(val)) / max;
         // signed bars start at the middle 0 and grow towards their side

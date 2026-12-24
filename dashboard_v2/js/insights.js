@@ -144,7 +144,6 @@ function errorCard(data, h) {
         el("h2", {}, "Does a model predict too short, too far or too fast?")),
       el("div", { class: "kpis" }, el("div", { class: "kpi" }, el("span", {}, "predictions"), el("b", {}, fmt(count))))),
     errorBars(rows, { wide: true }),
-    el("p", { class: "hint" }, `Mean over all ${fmt(count)} predictions (every vehicle at every t0) of ${sc.dataset} · ${String(sc.recording).padStart(2, "0")} `
-      + `whose vehicle is still in the image after ${h} s. ADE / FDE = mean / final distance. along, across and Δv are signed means, so they show a `
-      + "systematic tendency: ahead = predicted too far, faster = predicted too fast, left / right = drifts to one side."));
+    el("p", { class: "hint" }, `Mean over all predictions (every vehicle at every t0) of ${sc.dataset} · ${String(sc.recording).padStart(2, "0")} `
+      + `whose vehicle is still in the image after ${h} s. Hover a name for its meaning.`));
 }
