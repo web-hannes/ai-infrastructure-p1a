@@ -19,7 +19,7 @@ export function seriesControls(root, data) {
     control("Variable", segmented(Object.entries(VALUES).map(([k, v]) => [k, v.label]), state.tsValue, (tsValue) => set({ tsValue }))),
     control("Bars", segmented(models.map((m) => [m, `<i class="sw" style="background:${COLORS[m]}"></i>${NAMES[m]}`]), state.barModel, (barModel) => set({ barModel }))),
     control("Smooth", segmented([[false, "off"], [true, `${SMOOTH_S} s`]], state.tsSmooth, (tsSmooth) => set({ tsSmooth }),
-      { label: "Moving average; shows the level but hides that the naive guess comes h seconds late." })),
+      { label: "30 s moving average. Shows the trend, hides short peaks." })),
   );
 }
 
@@ -48,8 +48,7 @@ export function seriesChart(root, data) {
     legend([{ name: "actual", color: COLORS.actual, strong: true }, { name: `predicted ${NAMES[barModel]}`, color: COLORS[barModel] },
       ...(naive ? [{ name: "naive: last h s repeated", color: "#8f8f8f", dash: [3, 3] }] : [])]),
     chart, overview,
-    el("p", { class: "hint" }, "Each bar is the value for the window t0 … t0 + h as predicted at t0; the black line is what actually happened. "
-      + "Shown: the last minute up to t0. Click the chart or the strip below to move t0. Error = sum |predicted − actual| / sum actual."));
+    el("p", { class: "hint" }, "Bars: what was predicted at t0 for the next h seconds. Black line: what actually happened. Click to jump in time."));
   barLine(chart, { t0s: all.slice(lo, hi), bars: cut(bars), line: cut(actual), naive: cut(naive), color: COLORS[barModel], name: NAMES[barModel],
     marker: t0, height: 340, unit, domain: [t0 - WINDOW_S + 1, t0], onPick: (t) => set({ t, playing: false }) });
   overviewStrip(overview, all, actual, lo, hi, t0);
@@ -59,7 +58,7 @@ export function inflowChart(root, data) {
   const { h, zone, tsValue, tsSmooth, t0 } = state;
   const head = el("div", { class: "eyebrow" }, `[◐] INFLOW ESTIMATE · NEXT ${h} s`);
   if (tsValue === "speed") {
-    root.replaceChildren(head, el("p", { class: "empty" }, "Inflow is estimated for density and flow only; speed is an average, not a sum over vehicles."));
+    root.replaceChildren(head, el("p", { class: "empty" }, "No inflow estimate for speed."));
     return;
   }
   const all = data.level2.t0_s, unit = VALUES[tsValue].unit;
@@ -74,16 +73,15 @@ export function inflowChart(root, data) {
   const chart = el("div", { class: "chart-box", style: "min-height:220px" });
   root.replaceChildren(
     el("div", { class: "card-head" },
-      el("div", {}, head, el("h2", {}, `Vehicles not yet visible at t0, zone ${data.scene.arms[zone].label}`, el("span", { class: "unit" }, ` ${unit}`))),
+      el("div", {}, head, el("h2", {}, `New vehicles in zone ${data.scene.arms[zone].label}`, el("span", { class: "unit" }, ` ${unit}`))),
       el("div", { class: "kpis" },
         el("div", { class: "kpi" }, el("span", {}, "error up to t0"), el("b", {}, soFar == null ? "–" : `${fmt(soFar)} %`)),
         el("div", { class: "kpi" }, el("span", {}, "whole recording"), el("b", {}, total == null ? "–" : `${fmt(total)} %`)),
-        el("div", { class: "kpi", title: "Mean of estimate − actual over the whole recording; below 0 = estimate too low" },
+        el("div", { class: "kpi", title: "Below 0: estimate too low on average" },
           el("span", {}, "bias"), el("b", {}, bias == null ? "–" : signed(bias, Math.abs(bias) < 10 ? 1 : 0))))),
     legend([{ name: "actual inflow", color: COLORS.actual, strong: true }, { name: "estimate (notebook rule)", color: INFLOW_COLOR }]),
     chart,
-    el("p", { class: "hint" }, "What vehicles that appear only after t0 add to the window t0 … t0 + h. Bars = the notebook's estimate (\"+inflow\" minus the "
-      + "prediction alone), black line = what they actually added (all vehicles minus those visible at t0). Changes with the estimate in the notebook."));
+    el("p", { class: "hint" }, "Vehicles that only show up after t0. Bars: the estimate. Black line: what they actually added."));
   barLine(chart, { t0s: all.slice(lo, hi), bars: estimate.slice(lo, hi), line: actual.slice(lo, hi), color: INFLOW_COLOR, name: "estimate",
     marker: t0, height: 220, unit, domain: [t0 - WINDOW_S + 1, t0], onPick: (t) => set({ t, playing: false }) });
 }
@@ -154,20 +152,20 @@ export function accuracyPage(root, data, sensitivity) {
   const c1 = box(280), c2 = box(280);
   const sections = [
     el("div", { class: "section-head" },
-      el("div", {}, el("div", { class: "eyebrow" }, "[▲] ACCURACY"), el("h1", {}, "How good is the prediction?"),
-        el("p", { class: "lead" }, `Average error over the whole test set of ${sc.dataset}, per horizon. Lower is better.`))),
+      el("div", {}, el("div", { class: "eyebrow" }, "[▲] ACCURACY"), el("h1", {}, "How accurate is the prediction?"),
+        el("p", { class: "lead" }, `Average error on the ${sc.dataset} test data. Lower is better.`))),
     summaryTable(sc, mode),
     el("div", { class: "grid-2" },
       el("div", { class: "card" },
         el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 2 · TRAFFIC VARIABLES"), el("h2", {}, `Error of the predicted ${VALUES[accValue].label.toLowerCase()}`)),
           segmented(Object.entries(VALUES).map(([k, v]) => [k, v.label]), accValue, (accValue) => set({ accValue }), { small: true })),
         legend(l2), c1,
-        el("p", { class: "hint" }, mode === "all" ? "If GRU lies below naive, the prediction beats the naive guess."
-          : "Prediction alone against the actual values of the same vehicles. The naive guess is missing: it repeats what all vehicles did and cannot be limited to the vehicles visible at t0.")),
+        el("p", { class: "hint" }, mode === "all" ? "Below naive means better than just repeating the last seconds."
+          : "Only vehicles visible at t0, so there is no naive line.")),
       el("div", { class: "card" },
-        el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 1 · SINGLE VEHICLES"), el("h2", {}, "Position error after h seconds (FDE)"))),
+        el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 1 · SINGLE VEHICLES"), el("h2", {}, "Position error after h seconds"))),
         legend(l1), c2,
-        el("p", { class: "hint" }, "Distance between predicted and actual position after h seconds, averaged over all vehicles still visible. Log scale. The naive guess predicts no paths."))),
+        el("p", { class: "hint" }, "Only vehicles still in view. Log scale."))),
   ];
   const draws = [() => lineChart(c1, l2, { xFormat: (v) => `${v} s`, xName: "h", xLabel: "horizon h", height: 280 }),
     () => lineChart(c2, l1, { log: true, xFormat: (v) => `${v} s`, xName: "h", xLabel: "horizon h", height: 280 })];
@@ -187,15 +185,14 @@ export function accuracyPage(root, data, sensitivity) {
     sections.push(
       el("div", { class: "section-head" },
         el("div", {}, el("div", { class: "eyebrow" }, "[◐] WORSE INPUT DATA"), el("h1", {}, "What if the positions are noisy?"),
-          el("p", { class: "lead" }, "A real camera system delivers slightly wrong positions. Random noise of a fixed strength (standard deviation σ) is added to the "
-            + "observed positions of every test vehicle at the inD test intersection (Aseag); the unchanged models predict from these noisy inputs. "
-            + "For comparison: the real CVUTD tracks scatter by about 1 cm (median). Always inD, independent of the recording chosen above.")),
+          el("p", { class: "lead" }, "Real cameras don't measure positions exactly. Here random noise (σ) is added to the input positions at the inD test "
+            + "intersection, the models stay the same. For comparison: CVUTD tracks scatter by about 1 cm. Always inD, whatever recording is selected.")),
         control("Horizon", segmented(horizons.map((v) => [v, `${v} s`]), h, (sensH) => set({ sensH })))),
       el("div", { class: "grid-2" },
-        el("div", { class: "card" }, el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 1"), el("h2", {}, "Position error of single vehicles"))),
-          legend(s1), c3, el("p", { class: "hint" }, "The trajectories suffer a lot: a few centimetres of noise already distort the speed estimated from the last 0.4 s.")),
-        el("div", { class: "card" }, el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 2"), el("h2", {}, "Error of the predicted density (with inflow)"))),
-          legend(s2), c4, el("p", { class: "hint" }, "The traffic variables are more robust: even with noisy input the prediction stays below the naive guess on clean data."))));
+        el("div", { class: "card" }, el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 1"), el("h2", {}, "Position error"))),
+          legend(s1), c3, el("p", { class: "hint" }, "A few centimetres of noise already hurt a lot.")),
+        el("div", { class: "card" }, el("div", { class: "card-head" }, el("div", {}, el("div", { class: "eyebrow" }, "LEVEL 2"), el("h2", {}, "Density error"))),
+          legend(s2), c4, el("p", { class: "hint" }, "Much more robust: still better than naive on clean data."))));
     draws.push(() => lineChart(c3, s1, { log: true, xFormat: (v) => `${v} m`, xName: "σ", xLabel: "position noise σ", height: 260 }),
       () => lineChart(c4, s2, { xFormat: (v) => `${v} m`, xName: "σ", xLabel: "position noise σ", height: 260 }));
   }

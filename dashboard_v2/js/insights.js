@@ -113,10 +113,9 @@ export function insightsPage(root, data) {
   const box = el("div", { class: "fan-box" });
   root.replaceChildren(
     el("div", { class: "section-head" },
-      el("div", {}, el("div", { class: "eyebrow" }, "[◇] INSIGHTS"), el("h1", {}, "Which paths does each model predict?"),
-        el("p", { class: "lead" }, `All ${fmt(total)} vehicles of ${sc.dataset} · ${String(sc.recording).padStart(2, "0")} whose actual path lasts at least ${h} s, `
-          + "moved to one start point and turned so they drive to the right. Paths ending in the same direction (10°) and distance band are drawn as one line; "
-          + "the wider the line, the more paths it stands for (logarithmic). Vehicles that move less than 1 m are left out of the graph."))),
+      el("div", {}, el("div", { class: "eyebrow" }, "[◇] INSIGHTS"), el("h1", {}, "Which paths do the models predict?"),
+        el("p", { class: "lead" }, `All ${fmt(total)} vehicles that stay in view for at least ${h} s, moved to one start point and driving to the right. `
+          + "Similar paths are merged; thicker line = more vehicles. Vehicles that hardly move are left out."))),
     el("div", { class: "controls" },
       el("div", { class: "control" }, el("span", { class: "control-label" }, "Model"),
         segmented(names.map((nm) => [nm, `<i class="sw" style="background:${COLORS[nm]}"></i>${nm}`]), name, (insModel) => set({ insModel }))),
@@ -124,8 +123,8 @@ export function insightsPage(root, data) {
         segmented(sc.horizons_s.map((v) => [v, `${v} s`]), h, (v) => set({ h: v })))),
     el("div", { class: "card" },
       el("div", { class: "card-head" },
-        el("div", {}, el("div", { class: "eyebrow" }, `[◇] PATHS AFTER ${h} s`), el("h2", {}, name === "actual" ? "What vehicles actually did" : `Predicted by ${name}`,
-          el("span", { class: "unit" }, name === "actual" ? "" : " · actual paths in light grey behind"))),
+        el("div", {}, el("div", { class: "eyebrow" }, `[◇] PATHS AFTER ${h} s`), el("h2", {}, name === "actual" ? "Actual paths" : `${name} paths`,
+          el("span", { class: "unit" }, name === "actual" ? "" : " · actual paths in grey"))),
         el("div", { class: "kpis" }, ...[["straight", s.straight], ["left", s.left], ["right", s.right], ["standing", s.standing]].map(([k, v]) =>
           el("div", { class: "kpi" }, el("span", {}, k), el("b", {}, pct(v)))))),
       box),
@@ -141,9 +140,8 @@ function errorCard(data, h) {
   return el("div", { class: "card" },
     el("div", { class: "card-head" },
       el("div", {}, el("div", { class: "eyebrow" }, `[■] ERRORS OVER THE NEXT ${h} s · ALL VEHICLES`),
-        el("h2", {}, "Does a model predict too short, too far or too fast?")),
+        el("h2", {}, "Too far, too short, too fast?")),
       el("div", { class: "kpis" }, el("div", { class: "kpi" }, el("span", {}, "predictions"), el("b", {}, fmt(count))))),
     errorBars(rows, { wide: true }),
-    el("p", { class: "hint" }, `Mean over all predictions (every vehicle at every t0) of ${sc.dataset} · ${String(sc.recording).padStart(2, "0")} `
-      + `whose vehicle is still in the image after ${h} s. Hover a name for its meaning.`));
+    el("p", { class: "hint" }, "Average over all vehicles and times in this recording. Hover a name for details."));
 }

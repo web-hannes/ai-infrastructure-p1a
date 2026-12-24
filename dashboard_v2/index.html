@@ -84,14 +84,14 @@
       <div class="time"><span id="clock">00:00</span><span class="muted"> / <span id="duration">00:00</span></span></div>
       <div class="timeline" id="timeline" tabindex="0" aria-label="Timeline">
         <div class="timeline-track">
-          <div class="timeline-off" id="timeline-off" title="traffic variables are evaluated from t0 = 15 s on"></div>
+          <div class="timeline-off" id="timeline-off" title="Traffic values start at 15 s"></div>
           <div class="timeline-fill" id="timeline-fill"></div>
           <div class="timeline-ticks" id="timeline-ticks"></div>
         </div>
         <div class="timeline-thumb" id="timeline-thumb"></div>
         <div class="timeline-hover" id="timeline-hover"></div>
       </div>
-      <div class="t0-box" title="Moment of the prediction: before it is observed, after it is predicted">t0 <b id="t0">0</b> s</div>
+      <div class="t0-box" title="Moment of the prediction">t0 <b id="t0">0</b> s</div>
       <div class="player-group"><span class="control-label">Speed</span><div id="speed"></div></div>
       <div class="player-group" title="How far the prediction looks ahead"><span class="control-label">Horizon s</span><div id="horizon"></div></div>
     </div>
@@ -100,28 +100,27 @@
   <div class="scrim" id="scrim"></div>
   <aside class="drawer" id="drawer" aria-label="How it works">
     <div class="drawer-head"><div class="eyebrow">[?] HOW IT WORKS</div><button id="drawer-close" class="icon-btn" aria-label="Close"></button></div>
-    <p>At every moment <b>t0</b> the system predicts where each vehicle will be during the next <b>h seconds</b> (h = <b>horizon</b>).
-      From the predicted paths it computes for every approach (<b>zone</b>, the area in front of a black counting line) how full it will be
-      (<b>density</b>), how many vehicles pass (<b>flow</b>) and how fast they drive (<b>speed</b>), and compares this with what <b>actually</b>
-      happened. Vehicles that appear only after t0 are added as an estimate (<b>inflow</b>); with <i>Visible at t0</i> in the header they are left
-      out and the prediction alone is rated.</p>
+    <p>At each moment <b>t0</b> the models predict where every vehicle will be over the next <b>h</b> seconds. From that we estimate, per
+      approach (<b>zone</b>), the <b>density</b>, <b>flow</b> and <b>speed</b>, and compare them with what actually happened.</p>
+    <p>Vehicles that only show up after t0 can't be predicted from a path, so they're added as an estimate (<b>inflow</b>).
+      <i>Visible at t0</i> leaves them out and rates the model alone.</p>
     <dl class="glossary">
-      <dt>t0</dt><dd>moment of the prediction; before it is observed, after it is predicted</dd>
-      <dt>horizon h</dt><dd>how far the prediction looks ahead (1–15 s)</dd>
-      <dt>CV</dt><dd>constant velocity; a formula, no AI: speed from the last two positions (0.2 s), keeps driving straight on</dd>
-      <dt>CA</dt><dd>constant acceleration; a formula, no AI: like CV, plus the last acceleration (from three positions, 0.4 s); overshoots at long horizons</dd>
-      <dt>GRU</dt><dd>main model, a learned neural network: reads the last 0.4 s of one vehicle (position, speed, car or truck/bus) and predicts the next 15 s step by step. It sees neither the map nor other vehicles nor traffic lights. Trained on inD intersections; motorways (highD, exiD) have their own model trained on highD</dd>
-      <dt>LSTM</dt><dd>same as GRU with another type of network (with an extra memory cell); for comparison</dd>
-      <dt>naive</dt><dd>no prediction: the next h seconds are like the last h seconds; a prediction should beat this</dd>
-      <dt>FDE</dt><dd>distance between predicted and actual position after h seconds, in metres</dd>
-      <dt>MAE</dt><dd>mean absolute error of density, flow or speed</dd>
+      <dt>t0</dt><dd>moment of the prediction</dd>
+      <dt>horizon h</dt><dd>how far ahead it predicts (1–15 s)</dd>
+      <dt>CV</dt><dd>constant velocity. Simple formula: keeps the current speed and direction</dd>
+      <dt>CA</dt><dd>constant acceleration. Like CV, but keeps accelerating or braking; overshoots on long horizons</dd>
+      <dt>GRU</dt><dd>main model, a neural network. Sees the last 0.4 s of one vehicle, not the map, other vehicles or traffic lights. Motorways (highD, exiD) use a separate model</dd>
+      <dt>LSTM</dt><dd>like GRU, slightly different network. For comparison</dd>
+      <dt>naive</dt><dd>no model: the next h seconds look like the last h seconds. A model should beat this</dd>
+      <dt>ADE / FDE</dt><dd>average / final distance between predicted and actual position</dd>
+      <dt>MAE</dt><dd>average error of density, flow or speed</dd>
     </dl>
     <div class="eyebrow">[⌨] KEYS</div>
     <dl class="glossary keys">
       <dt>space</dt><dd>play / pause</dd>
-      <dt>← →</dt><dd>one second back / forward (with shift: 10 s)</dd>
+      <dt>← →</dt><dd>one second back / forward (shift: 10 s)</dd>
       <dt>esc</dt><dd>close this panel or the vehicle card</dd>
-      <dt>drag · wheel</dt><dd>move and zoom the map; double click fits it</dd>
+      <dt>drag · wheel</dt><dd>move and zoom the map, double click to reset</dd>
     </dl>
   </aside>
 

@@ -9,7 +9,7 @@ const HISTORY_S = 60;                    // the small charts show the last 60 s 
 const head = (glyph, title, sub, onClose) => el("div", { class: "panel-head" },
   el("div", {}, el("div", { class: "panel-title" }, el("span", { class: "eyebrow" }, `[${glyph}] ${title.kicker}`), el("h2", {}, title.name)),
     el("div", { class: "sub" }, sub)),
-  onClose ? el("button", { class: "icon-btn", title: "Back to the zone", "aria-label": "Close", onclick: onClose, html: icon("close") }) : null);
+  onClose ? el("button", { class: "icon-btn", title: "Back to zone", "aria-label": "Close", onclick: onClose, html: icon("close") }) : null);
 
 export function zonePanel(root, data) {
   const { mode, h, t0, zone, barModel } = state, sc = data.scene, arm = sc.arms[zone];
@@ -29,7 +29,7 @@ export function zonePanel(root, data) {
           err == null ? null : el("div", { class: "delta" + (Math.abs(err) < 0.5 ? " ok" : "") },
             signed(err) + (a > 0 ? ` (${signed((100 * err) / a)} %)` : "")))),
       chart,
-      el("div", { class: "metric-foot", title: "All windows of this zone and horizon from the start up to t0: sum of |predicted − actual| divided by the sum of the actual values (a % per window would divide by 0 for empty zones)." },
+      el("div", { class: "metric-foot", title: "Error from the start up to t0, in % of the actual total" },
         "error so far ", el("b", {}, soFar == null ? "–" : `${fmt(soFar)} %`)));
     return { block, chart, draw: () => actual && pred && barLine(chart, {
       t0s: data.level2.t0_s.slice(lo, i + 1), bars: pred.slice(lo, i + 1), line: actual.slice(lo, i + 1),
@@ -52,7 +52,7 @@ export function zonePanel(root, data) {
         barModel, (v) => set({ barModel: v }), { small: true, label: "Model shown in the bars" })),
     ...blocks.map((b) => b.block),
     el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, "[◇] ALL MODELS AT t0"), table),
-    el("p", { class: "hint" }, "Click a zone or a vehicle on the map. Bars = prediction, black line = actual, over the last 60 s."));
+    el("p", { class: "hint" }, "Bars: prediction. Black line: actual. Last 60 s."));
   blocks.forEach((b) => b.draw());
 }
 
@@ -81,16 +81,14 @@ export function vehiclePanel(root, data) {
     segmented([["now", "this t0"], ["track", "whole track"]], state.errScope, (errScope) => set({ errScope }), { small: true, label: "Errors of" }),
     el("span", { class: "unit" }, track ? `mean over ${count} prediction${count === 1 ? "" : "s"} of this vehicle` : `prediction made at t0 = ${t0} s`));
   const ok = samples.length && count;
-  const errors = !samples.length ? el("p", { class: "empty" }, "No prediction: visible for less than 0.4 s at t0.")
+  const errors = !samples.length ? el("p", { class: "empty" }, "No prediction yet: in view for less than 0.4 s.")
     : !count ? el("p", { class: "empty" }, `Not visible long enough to evaluate h = ${h} s.`)
     : errorBars(rows);
   root.replaceChildren(
     head("●", { kicker: "VEHICLE", name: `${CLASS_NAMES[v.cls]} ${id}` }, `at t0 = ${t0} s`, close),
     el("dl", { class: "facts" }, facts.flatMap(([k, val]) => [el("dt", {}, k), el("dd", {}, val)])),
     el("div", { class: "panel-section" }, el("div", { class: "eyebrow" }, `[◇] ERRORS OVER THE NEXT ${h} s`), scope, errors,
-      ok ? el("p", { class: "hint" }, `ADE = mean distance over 0 … ${h} s, FDE = distance after ${h} s. along = predicted position ahead of or behind `
-        + "the actual one in the driving direction at t0 (timing, e.g. braking), across = to its left or right (lane, turn), "
-        + `Δv = predicted − actual speed at ${h} s.`) : null));
+      ok ? el("p", { class: "hint" }, "Hover a name for details.") : null));
 }
 
 // Mean Level 1 errors per model over the given samples (vehicle × t0); a sample counts if the vehicle is still in the

@@ -20,8 +20,8 @@ function buildNav() {
   const select = $("#recording");
   select.replaceChildren(...index.scenes.map((s) => el("option", { value: s.key }, `${s.dataset} · ${String(s.recording).padStart(2, "0")}`)));
   select.addEventListener("change", () => open(select.value));
-  $("#mode").replaceChildren(segmented([["all", "All vehicles", "Prediction + inflow estimate for vehicles that appear after t0"],
-    ["visible", "Visible at t0", "Only the vehicles visible at t0: rates the prediction alone"]], state.mode, (mode) => set({ mode }), { small: true, label: "Traffic variables of" }));
+  $("#mode").replaceChildren(segmented([["all", "All vehicles", "Includes an estimate for vehicles that show up later"],
+    ["visible", "Visible at t0", "Only vehicles already visible: rates the model alone"]], state.mode, (mode) => set({ mode }), { small: true, label: "Traffic variables of" }));
   $("#help").innerHTML = icon("help", 18);
   $("#help").addEventListener("click", () => toggleDrawer(true));
   $("#drawer-close").innerHTML = icon("close");
@@ -120,9 +120,9 @@ function renderMapChips() {
 
 function renderNotice() {
   const sc = data.scene, notes = [];
-  if (sc.transfer) notes.push(["info", "Transfer: model trained on another dataset, applied without retraining."]);
-  if (sc.dataset === "CVUTD") notes.push(["alert", "CVUTD: the tracks come from a detector and tracker and are not error-free. Background: "
-    + (sc.background_note ?? "first video frame, the boxes are burned into the video") + "."]);
+  if (sc.transfer) notes.push(["info", "Transfer: the model was trained on a different dataset."]);
+  if (sc.dataset === "CVUTD") notes.push(["alert", "CVUTD: tracks come from a detector and contain errors. Background: "
+    + (sc.background_note?.startsWith("median") ? "video median, parked cars remain" : "first video frame, with boxes burned in") + "."]);
   $("#notice").replaceChildren(...notes.map(([i, text]) => el("div", { class: "notice-item", html: icon(i, 15) }, text)));
   document.body.style.setProperty("--notice-h", `${$("#notice").offsetHeight}px`);   // the map fills the rest of the screen
   $("#map-title").textContent = `${sc.dataset} · recording ${String(sc.recording).padStart(2, "0")} · ${sc.vehicles} vehicles · ${(sc.duration_s / 60).toFixed(1)} min`;
