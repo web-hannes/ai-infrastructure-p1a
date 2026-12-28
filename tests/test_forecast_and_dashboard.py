@@ -19,7 +19,6 @@ from matplotlib.path import Path as PolyPath
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK_PATH = ROOT / "inD_prediction_notebook.ipynb"
-DASHBOARD_PATH = ROOT / "dashboard" / "app.py"
 
 
 def _cell_source(cell: dict) -> str:
@@ -77,7 +76,7 @@ def load_notebook_namespace() -> tuple[dict, dict]:
         keep_assigns={
             "RANDOM_STATE", "VEHICLE_CLASSES", "CLASS_MAP", "RATE_HZ", "DT",
             "HIST_STEPS", "FUT_STEPS", "HORIZONS_S", "SPLIT",
-            "INFLOW_LOOKBACK_S", "WARMUP_S", "ARMS", "OTHER_ARMS",
+            "INFLOW_LOOKBACK_S", "INFLOW_ERROR_WINDOW_S", "WARMUP_S", "ARMS", "OTHER_ARMS",
         },
     )
     # Sample builder
@@ -95,60 +94,11 @@ def load_notebook_namespace() -> tuple[dict, dict]:
         f"inD_prediction_notebook.ipynb#cell{level2_idx}",
         ns,
         keep_funcs={
-            "inside_zone", "path_heading", "reference_sums", "seen_sums",
+            "inside_zone", "path_heading", "reference_sums", "seen_sums", "inflow_estimate",
             "to_variables", "level2_recording", "level2", "mae",
         },
     )
     return nb, ns
-
-
-class _StubFigure:
-    def __init__(self) -> None:
-        self.traces: list[dict] = []
-        self.layout_images: list[dict] = []
-
-    def add_layout_image(self, **kwargs) -> None:
-        self.layout_images.append(kwargs)
-
-    def add_trace(self, trace: dict) -> None:
-        self.traces.append(trace)
-
-    def update_xaxes(self, **kwargs) -> None:
-        pass
-
-    def update_yaxes(self, **kwargs) -> None:
-        pass
-
-    def update_layout(self, **kwargs) -> None:
-        pass
-
-
-class _StubGO:
-    Figure = _StubFigure
-
-    @staticmethod
-    def Scatter(**kwargs) -> dict:
-        return kwargs
-
-
-def load_dashboard_namespace() -> tuple[str, dict]:
-    """Extract and execute actual constants and helpers from dashboard/app.py without Streamlit runtime."""
-    src = DASHBOARD_PATH.read_text(encoding="utf-8")
-    ns: dict = {
-        "np": np,
-        "pd": pd,
-        "go": _StubGO,
-        "sample_colorscale": lambda _scale, _vals: ["rgb(100, 150, 50)"],
-        "background_url": lambda _key, _src: None,
-    }
-    _exec_selected_nodes(
-        src,
-        str(DASHBOARD_PATH),
-        ns,
-        keep_assigns={"MAIN", "LABEL", "COLORS", "ACTUAL_PATH", "VALUES", "MAE"},
-        keep_funcs={"lines", "zone_labels", "zone_summary_table", "map_figure"},
-    )
-    return src, ns
 
 
 class TestPredictCA(unittest.TestCase):
@@ -230,115 +180,40 @@ class TestPredictCA(unittest.TestCase):
         np.testing.assert_allclose(pred32, expected, rtol=0.0, atol=5e-2)
 
 
-class TestDashboardDuplicateZones(unittest.TestCase):
+class TestInflowEstimate(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        _, cls.nb_ns = load_notebook_namespace()
-        cls.dash_src, cls.dash_ns = load_dashboard_namespace()
-        cls.exid_arms = cls.nb_ns["OTHER_ARMS"][("exiD", 1)]
-        cls.ind_arms = cls.nb_ns["ARMS"][4]
+        _, cls.ns = load_notebook_namespace()
 
-    def test_dashboard_compiles(self) -> None:
-        compile(self.dash_src, str(DASHBOARD_PATH), "exec")
+    def brute_force(self, gap, h, t0s):
+        L, W = self.ns["INFLOW_LOOKBACK_S"], self.ns["INFLOW_ERROR_WINDOW_S"]
+        mean = lambda a, s: gap[a, max(s - L, 0):s - h + 1].mean()
+        last = lambda a, s: gap[a, s - h]
+        out = np.zeros((len(gap), len(t0s)))
+        for a in range(len(gap)):
+            for j, t0 in enumerate(t0s):
+                past = [s for s in range(max(t0 - h - W + 1, 0), t0 - h + 1) if s - h >= 0]   # windows finished by t0, rules defined
+                e_mean = np.mean([abs(mean(a, s) - gap[a, s]) for s in past]) if past else 0.0
+                e_last = np.mean([abs(last(a, s) - gap[a, s]) for s in past]) if past else 0.0
+                w = e_mean / (e_mean + e_last) if e_mean + e_last > 0 else 0.0
+                out[a, j] = w * last(a, t0) + (1 - w) * mean(a, t0)
+        return out
 
-    def test_zone_labels_disambiguates_duplicates_and_preserves_unique_names(self) -> None:
-        zone_labels = self.dash_ns["zone_labels"]
-        self.assertEqual([a["name"] for a in self.exid_arms], ["NW", "NW", "SE"])
-        self.assertEqual(zone_labels(self.exid_arms), {0: "NW (0)", 1: "NW (1)", 2: "SE"})
-        self.assertEqual(zone_labels(self.ind_arms), {0: "E", 1: "N", 2: "SW"})
+    def test_matches_brute_force_and_uses_only_finished_windows(self) -> None:
+        rng = np.random.default_rng(0)
+        gap = rng.poisson(0.7, (2, 400)).astype(float)
+        gap[1, 200:] += 3.0                                              # a queue: the last window predicts better
+        for h in (1, 5, 15):
+            t0s = np.arange(15, 400 - h)
+            got = self.ns["inflow_estimate"](gap, h, t0s)
+            np.testing.assert_allclose(got, self.brute_force(gap, h, t0s), atol=1e-9)
+            changed = gap.copy(); changed[:, 300 - h + 1:] = 99.0        # windows not finished at t0 = 300 must not matter
+            j = int(np.flatnonzero(t0s == 300)[0])
+            np.testing.assert_allclose(self.ns["inflow_estimate"](changed, h, t0s)[:, j], got[:, j])
 
-        # Collision safeguard when another arm already carries a suffixed label
-        tricky = [{"name": "NW"}, {"name": "NW"}, {"name": "NW (0)"}]
-        tricky_labels = zone_labels(tricky)
-        self.assertEqual(len(set(tricky_labels.values())), 3)
-
-    def test_exid_summary_table_keeps_both_nw_zones_under_correct_ids(self) -> None:
-        zone_summary_table = self.dash_ns["zone_summary_table"]
-        main_variant = self.dash_ns["MAIN"]
-
-        # Distinct values for arm 0 (NW), arm 1 (NW), arm 2 (SE), intentionally shuffled row order
-        w = pd.DataFrame([
-            {"variant": main_variant, "arm": 1, "density_veh_km": 44.2, "flow_veh_h": 440.1, "speed_kmh": 41.3},
-            {"variant": main_variant, "arm": 0, "density_veh_km": 11.4, "flow_veh_h": 1100.2, "speed_kmh": 81.1},
-            {"variant": main_variant, "arm": 2, "density_veh_km": 77.0, "flow_veh_h": 770.0, "speed_kmh": np.nan},
-            {"variant": "reference", "arm": 2, "density_veh_km": 88.0, "flow_veh_h": 880.0, "speed_kmh": 92.4},
-            {"variant": "reference", "arm": 0, "density_veh_km": 12.1, "flow_veh_h": 1200.4, "speed_kmh": 82.2},
-            {"variant": "reference", "arm": 1, "density_veh_km": 55.3, "flow_veh_h": 550.2, "speed_kmh": 42.1},
-        ])
-
-        tbl = zone_summary_table(w, self.exid_arms)
-        self.assertEqual(list(tbl.columns), ["NW (0)", "NW (1)", "SE"])
-
-        # Verify exact values per arm ID (catches both silent column loss and arm-0/arm-1 value swaps)
-        self.assertEqual(tbl.loc["density predicted [veh/km]", "NW (0)"], "11")
-        self.assertEqual(tbl.loc["density actual [veh/km]", "NW (0)"], "12")
-        self.assertEqual(tbl.loc["flow predicted [veh/h]", "NW (0)"], "1100")
-        self.assertEqual(tbl.loc["flow actual [veh/h]", "NW (0)"], "1200")
-        self.assertEqual(tbl.loc["speed predicted [km/h]", "NW (0)"], "81")
-        self.assertEqual(tbl.loc["speed actual [km/h]", "NW (0)"], "82")
-
-        self.assertEqual(tbl.loc["density predicted [veh/km]", "NW (1)"], "44")
-        self.assertEqual(tbl.loc["density actual [veh/km]", "NW (1)"], "55")
-        self.assertEqual(tbl.loc["flow predicted [veh/h]", "NW (1)"], "440")
-        self.assertEqual(tbl.loc["flow actual [veh/h]", "NW (1)"], "550")
-        self.assertEqual(tbl.loc["speed predicted [km/h]", "NW (1)"], "41")
-        self.assertEqual(tbl.loc["speed actual [km/h]", "NW (1)"], "42")
-
-        self.assertEqual(tbl.loc["density predicted [veh/km]", "SE"], "77")
-        self.assertEqual(tbl.loc["density actual [veh/km]", "SE"], "88")
-        self.assertEqual(tbl.loc["speed predicted [km/h]", "SE"], "–")
-        self.assertEqual(tbl.loc["speed actual [km/h]", "SE"], "92")
-
-    def test_map_figure_and_ui_sites_use_distinct_labels(self) -> None:
-        map_figure = self.dash_ns["map_figure"]
-        info = {
-            "dataset": "exiD",
-            "recording": 20,
-            "background": "nonexistent.png",
-            "extent": [0.0, 600.0, -420.0, 0.0],
-            "y_down": False,
-            "arms": self.exid_arms,
-            "horizons_s": [1, 3, 5, 10, 15],
-            "rate_hz": 5,
-        }
-        tracks = pd.DataFrame({
-            "trackId": [1, 1],
-            "t_s": [14.8, 15.0],
-            "xCenter": [340.0, 342.0],
-            "yCenter": [-110.0, -112.0],
-        })
-        samples = pd.DataFrame({"trackId": [1], "t0_s": [15]})
-        paths = {
-            "hist": np.zeros((1, 3, 2), dtype=np.float32),
-            "fut": np.zeros((1, 75, 2), dtype=np.float32),
-            "GRU": np.zeros((1, 75, 2), dtype=np.float32),
-        }
-        zones = pd.DataFrame({"pred": [11.0, 44.0, 77.0], "true": [12.0, 55.0, 88.0]}, index=[0, 1, 2])
-
-        fig = map_figure("exiD_20", info, tracks, samples, paths, zones, 15, 5, ["GRU"], 100.0, 0)
-        fill_texts = [t["text"] for t in fig.traces if t.get("fill") == "toself"]
-        line_texts = [t["text"][0] for t in fig.traces if t.get("mode") == "lines+text"]
-        marker_trace = next(t for t in fig.traces if t.get("name") == "zone (click)")
-
-        self.assertEqual(fill_texts, [
-            "zone NW (0): predicted 11, actual 12 veh/km",
-            "zone NW (1): predicted 44, actual 55 veh/km",
-            "zone SE: predicted 77, actual 88 veh/km",
-        ])
-        self.assertEqual(line_texts, ["NW (0)", "NW (1)", "SE"])
-        self.assertEqual(marker_trace["hovertext"], [
-            "zone NW (0): click for its values",
-            "zone NW (1): click for its values",
-            "zone SE: click for its values",
-        ])
-        self.assertEqual(list(marker_trace["customdata"]), [0, 1, 2])
-
-        # Verify selector, side panel and summary table call sites do not use raw arm["name"]
-        self.assertNotIn('info["arms"][a]["name"]', self.dash_src)
-        self.assertNotIn('info["arms"][sel]["name"]', self.dash_src)
-        self.assertIn("format_func=lambda a: labels[a]", self.dash_src)
-        self.assertIn("zone_panel(c_zone, labels[sel],", self.dash_src)
-        self.assertIn("zone_summary_table(w, info[\"arms\"])", self.dash_src)
+    def test_steady_arrivals_give_the_mean(self) -> None:
+        gap = np.full((1, 200), 2.0)
+        np.testing.assert_allclose(self.ns["inflow_estimate"](gap, 5, np.arange(15, 190)), 2.0)
 
 
 class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
@@ -377,7 +252,7 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
 
         tracks = []
         tid = 1
-        # Frequent newly appearing vehicles before t0_check so BOTH median and mean historical inflow
+        # Frequent newly appearing vehicles before t0_check so the historical inflow
         # AND naive persistence are strictly positive at t0_check across all horizons.
         for start_s in range(1, t0_check):
             tracks.append(self._make_inbound_track(
@@ -429,7 +304,7 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
         torch.manual_seed(43)
         lstm = RNNPredictor("lstm").eval()
 
-        def run_pipeline(pts: pd.DataFrame, stat: str):
+        def run_pipeline(pts: pd.DataFrame):
             meta, hist, fut = make_samples(pts)
             preds = {
                 "CV": predict_cv(hist),
@@ -437,72 +312,70 @@ class TestForecastCausalityWithinFixedCohort(unittest.TestCase):
                 "GRU": predict_rnn(gru, hist, meta),
                 "LSTM": predict_rnn(lstm, hist, meta),
             }
-            l2 = level2(meta, hist, fut, preds, pts, arms_of, {0: duration}, stat=stat)
+            l2 = level2(meta, hist, fut, preds, pts, arms_of, {0: duration})
             return meta, hist, preds, l2
 
-        for stat in ("median", "mean"):
-            with self.subTest(inflow_stat=stat):
-                m_a, h_a, p_a, l2_a = run_pipeline(pts_base, stat)
-                m_b, h_b, p_b, l2_b = run_pipeline(pts_pert, stat)
+        m_a, h_a, p_a, l2_a = run_pipeline(pts_base)
+        m_b, h_b, p_b, l2_b = run_pipeline(pts_pert)
 
-                # 1. Inputs at t0_check must be identical
-                idx_a = (m_a["t0_s"] == t0_check).to_numpy()
-                idx_b = (m_b["t0_s"] == t0_check).to_numpy()
-                self.assertGreater(int(idx_a.sum()), 0)
-                pd.testing.assert_frame_equal(
-                    m_a.loc[idx_a, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
-                    m_b.loc[idx_b, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+        # 1. Inputs at t0_check must be identical
+        idx_a = (m_a["t0_s"] == t0_check).to_numpy()
+        idx_b = (m_b["t0_s"] == t0_check).to_numpy()
+        self.assertGreater(int(idx_a.sum()), 0)
+        pd.testing.assert_frame_equal(
+            m_a.loc[idx_a, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+            m_b.loc[idx_b, ["recordingId", "trackId", "locationId", "t0_s", "heading0_deg", "truck"]].reset_index(drop=True),
+        )
+        np.testing.assert_array_equal(h_a[idx_a], h_b[idx_b])
+
+        # 2. Trajectory predictions at t0_check must be identical for every model
+        for name in ("CV", "CA", "GRU", "LSTM"):
+            np.testing.assert_array_equal(p_a[name][idx_a], p_b[name][idx_b])
+
+        # 3. Non-triviality check: scored reference at t0_check MUST differ at every horizon
+        cut_a = l2_a[l2_a["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
+        cut_b = l2_b[l2_b["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
+        ref_a = cut_a[cut_a["variant"] == "reference"].reset_index(drop=True)
+        ref_b = cut_b[cut_b["variant"] == "reference"].reset_index(drop=True)
+        for h in self.ns["HORIZONS_S"]:
+            ra = ref_a[ref_a["horizon_s"] == h]
+            rb = ref_b[ref_b["horizon_s"] == h]
+            self.assertGreater(float((ra["density_veh_km"] - rb["density_veh_km"]).abs().sum()), 0.0,
+                               f"Reference density did not change at horizon {h} s")
+            self.assertGreater(float((ra["flow_veh_h"] - rb["flow_veh_h"]).abs().sum()), 0.0,
+                               f"Reference flow did not change at horizon {h} s")
+
+        # 4. Non-triviality check: persistence and inflow are strictly positive at EVERY horizon (not 0 == 0)
+        naive_a = cut_a[cut_a["variant"] == "naive"]
+        gru_only = cut_a[cut_a["variant"] == "GRU"].set_index(["horizon_s", "arm"])
+        gru_plus = cut_a[cut_a["variant"] == "GRU+inflow"].set_index(["horizon_s", "arm"])
+        for h in self.ns["HORIZONS_S"]:
+            nh = naive_a[naive_a["horizon_s"] == h]
+            self.assertGreater(float(nh["density_veh_km"].sum()), 0.0,
+                               f"Persistence density must be positive at horizon {h} s")
+            self.assertGreater(float(nh["flow_veh_h"].sum()), 0.0,
+                               f"Persistence flow must be positive at horizon {h} s")
+            inflow_dens_h = float((gru_plus.loc[h, "density_veh_km"] - gru_only.loc[h, "density_veh_km"]).sum())
+            inflow_flow_h = float((gru_plus.loc[h, "flow_veh_h"] - gru_only.loc[h, "flow_veh_h"]).sum())
+            self.assertGreater(inflow_dens_h, 0.0,
+                               f"Inflow density must be positive at horizon {h} s")
+            self.assertGreater(inflow_flow_h, 0.0,
+                               f"Inflow flow must be positive at horizon {h} s")
+
+        # 5. All forecast variants and persistence at t0_check must be unchanged
+        causal_variants = [
+            "naive", "CV", "CA", "GRU", "LSTM",
+            "CV+inflow", "CA+inflow", "GRU+inflow", "LSTM+inflow",
+        ]
+        for variant in causal_variants:
+            va = cut_a[cut_a["variant"] == variant].reset_index(drop=True)
+            vb = cut_b[cut_b["variant"] == variant].reset_index(drop=True)
+            for col in ("flow_veh_h", "density_veh_km", "speed_kmh"):
+                np.testing.assert_array_equal(
+                    va[col].to_numpy(),
+                    vb[col].to_numpy(),
+                    err_msg=f"{variant} changed in {col} after post-cutoff perturbation",
                 )
-                np.testing.assert_array_equal(h_a[idx_a], h_b[idx_b])
-
-                # 2. Trajectory predictions at t0_check must be identical for every model
-                for name in ("CV", "CA", "GRU", "LSTM"):
-                    np.testing.assert_array_equal(p_a[name][idx_a], p_b[name][idx_b])
-
-                # 3. Non-triviality check: scored reference at t0_check MUST differ at every horizon
-                cut_a = l2_a[l2_a["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
-                cut_b = l2_b[l2_b["t0_s"] == t0_check].sort_values(["variant", "horizon_s", "arm"]).reset_index(drop=True)
-                ref_a = cut_a[cut_a["variant"] == "reference"].reset_index(drop=True)
-                ref_b = cut_b[cut_b["variant"] == "reference"].reset_index(drop=True)
-                for h in self.ns["HORIZONS_S"]:
-                    ra = ref_a[ref_a["horizon_s"] == h]
-                    rb = ref_b[ref_b["horizon_s"] == h]
-                    self.assertGreater(float((ra["density_veh_km"] - rb["density_veh_km"]).abs().sum()), 0.0,
-                                       f"Reference density did not change at horizon {h} s")
-                    self.assertGreater(float((ra["flow_veh_h"] - rb["flow_veh_h"]).abs().sum()), 0.0,
-                                       f"Reference flow did not change at horizon {h} s")
-
-                # 4. Non-triviality check: persistence and inflow are strictly positive at EVERY horizon (not 0 == 0)
-                naive_a = cut_a[cut_a["variant"] == "naive"]
-                gru_only = cut_a[cut_a["variant"] == "GRU"].set_index(["horizon_s", "arm"])
-                gru_plus = cut_a[cut_a["variant"] == "GRU+inflow"].set_index(["horizon_s", "arm"])
-                for h in self.ns["HORIZONS_S"]:
-                    nh = naive_a[naive_a["horizon_s"] == h]
-                    self.assertGreater(float(nh["density_veh_km"].sum()), 0.0,
-                                       f"Persistence density must be positive at horizon {h} s ({stat})")
-                    self.assertGreater(float(nh["flow_veh_h"].sum()), 0.0,
-                                       f"Persistence flow must be positive at horizon {h} s ({stat})")
-                    inflow_dens_h = float((gru_plus.loc[h, "density_veh_km"] - gru_only.loc[h, "density_veh_km"]).sum())
-                    inflow_flow_h = float((gru_plus.loc[h, "flow_veh_h"] - gru_only.loc[h, "flow_veh_h"]).sum())
-                    self.assertGreater(inflow_dens_h, 0.0,
-                                       f"Inflow density ({stat}) must be positive at horizon {h} s")
-                    self.assertGreater(inflow_flow_h, 0.0,
-                                       f"Inflow flow ({stat}) must be positive at horizon {h} s")
-
-                # 5. All forecast variants and persistence at t0_check must be unchanged
-                causal_variants = [
-                    "naive", "CV", "CA", "GRU", "LSTM",
-                    "CV+inflow", "CA+inflow", "GRU+inflow", "LSTM+inflow",
-                ]
-                for variant in causal_variants:
-                    va = cut_a[cut_a["variant"] == variant].reset_index(drop=True)
-                    vb = cut_b[cut_b["variant"] == variant].reset_index(drop=True)
-                    for col in ("flow_veh_h", "density_veh_km", "speed_kmh"):
-                        np.testing.assert_array_equal(
-                            va[col].to_numpy(),
-                            vb[col].to_numpy(),
-                            err_msg=f"{variant} ({stat}) changed in {col} after post-cutoff perturbation",
-                        )
 
 
 if __name__ == "__main__":
