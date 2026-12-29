@@ -3,7 +3,7 @@ browser reads directly (JSON, and the paths as 16-bit integers). Writes to dashb
 may not be shared). Run from the repository root, then serve the folder:
 
     uv run python dashboard/export.py
-    uv run python -m http.server 8000 -d dashboard
+    uv run python -m http.server 8000 --bind 127.0.0.1 -d dashboard
 """
 
 from __future__ import annotations

@@ -4,7 +4,7 @@ Shows the results of the prediction notebook: map with predicted paths, traffic 
 
 ```bash
 uv run python dashboard/export.py                 # after each run of Section 10 of the notebook
-uv run python -m http.server 8000 -d dashboard    # then open http://localhost:8000
+uv run python -m http.server 8000 --bind 127.0.0.1 -d dashboard    # then open http://localhost:8000
 ```
 
 - `export.py`: `prediction_outputs/dashboard/` → `data/` (JSON, paths as int16 decimetres, greyscale background).
